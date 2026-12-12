@@ -1,0 +1,8 @@
+/target/
+*.log
+*.exe
+*.dll
+network-test.txt
+test-*.png
+*.tmp
+.env*

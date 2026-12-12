@@ -1,0 +1,1 @@
+ring = torus(1, 0.09, segs=24, rings=6)
