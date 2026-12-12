@@ -1,0 +1,311 @@
+#![cfg_attr(target_os="windows",windows_subsystem="windows")]
+mod game;mod net;mod graphics;mod ui;
+use macroquad::prelude::*;
+use macroquad::camera::Camera;
+use bevy::prelude::{App,Plugin,Update,IntoSystemConfigs,NonSendMut,Commands,Entity,Component,Query};
+use game::*;
+use ui::{Ui,CREAM,GOLD,NIGHT,BLUE};
+use graphics::{Graphics,color};
+use KeyCode as K;
+use std::sync::mpsc::Sender;
+const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key8,K::Key9];
+#[derive(PartialEq,Clone,Copy)]
+enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
+struct Client{
+ ui:Ui,gfx:Graphics,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
+ controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,last_w:f64,double:bool,fov:f32,smoke:bool
+}
+impl Client{
+ fn new()->Self{
+ let ui=Ui::new();let gfx=Graphics::new(ui.sky.clone(),ui::image(include_bytes!("../assets/arena.png")));
+ Self{ui,gfx,actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:1,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,last_w:-1.,double:false,fov:0.,smoke:false}
+ }
+ fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
+ fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
+ fn home(&mut self){
+ self.net=None;if let Some(h)=self.host.take(){let _=h.send(());}
+ self.actual=World::default();self.visible=World::default();self.panel=Panel::Home;self.prev_enemy=u32::MAX;self.error.clear();self.controls=Input::default();self.until=0.;
+ }
+ fn solo(&mut self,duel:bool){self.home();self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Bot(self.mode))}}
+ fn online(&mut self,host:bool){
+ self.home();
+ if host{match net::host(net::PORT){Ok((_,tx))=>self.host=Some(tx),Err(_)=>{self.error="Port 39815 is already in use".into();return}}}
+ self.net=Some(net::connect(if host{"127.0.0.1".to_string()}else{self.addr.clone()},self.name.clone(),self.skin));self.panel=Panel::Wait;
+ }
+ fn fullscreen(&mut self){self.full=!self.full;set_fullscreen(self.full)}
+ fn capture(&mut self){
+ let turn=self.panel==Panel::None&&self.actual.get(self.id).is_some_and(|p|p.result==0&&p.invite==0);
+ if self.grab!=turn{self.grab=turn;set_cursor_grab(turn);show_mouse(!turn);self.wait=2;}
+ }
+ fn text_entry(&mut self,limit:usize){
+ while let Some(ch)=get_char_pressed(){if !ch.is_control()&&self.buf.chars().count()<limit{self.buf.push(ch)}}
+ if is_key_pressed(K::Backspace){self.buf.pop();}
+ }
+ fn challenge(&mut self,id:u32){self.cmd(Cmd::Duel(id,self.mode));self.tell("Challenge sent");self.panel=Panel::None}
+ fn queue(&mut self){
+ if self.net.is_none(){self.cmd(Cmd::Bot(self.mode))}
+ else if self.actual.get(self.id).is_some_and(|p|p.queue){self.cmd(Cmd::Cancel)}
+ else{self.cmd(Cmd::Queue(self.mode))}
+ self.panel=Panel::None;
+ }
+}
+fn input(mut state:NonSendMut<Client>){
+ let s=&mut *state;
+ s.dt=get_frame_time().clamp(0.0001,0.06);s.ui.resize();
+ if is_key_pressed(K::F11){s.fullscreen()}
+ if let Some(l)=&s.net{
+ let mut err=None;
+ while let Ok(msg)=l.rx.try_recv(){match msg{Ok((id,w))=>{s.actual=w;s.id=id;if s.panel==Panel::Wait{s.panel=Panel::None}},Err(e)=>err=Some(e)}}
+ if let Some(e)=err{s.home();s.error=e;return}
+ }
+ if s.panel==Panel::Wait&&is_key_pressed(K::Escape){s.home();return}
+ let Some(me)=s.actual.get(s.id).cloned()else{s.capture();return};
+ if me.enemy!=s.prev_enemy{
+ s.controls=Input{yaw:me.yaw,pitch:me.pitch,..Default::default()};s.prev_enemy=me.enemy;s.panel=Panel::None;
+ s.mode=if me.enemy!=0{me.mode}else{s.mode};s.wait=2;
+ }
+ if me.result!=0{s.panel=Panel::None}
+ if is_key_pressed(K::Escape)&&me.result==0{
+ if me.invite!=0{s.cmd(Cmd::Decline)}
+ else if s.panel==Panel::None{s.panel=Panel::Pause}else{s.panel=Panel::None}
+ }
+ if s.panel==Panel::None&&me.invite==0&&me.result==0{
+ if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat}
+ else if is_key_pressed(K::E){s.panel=Panel::Inventory}
+ else if me.enemy==0&&is_key_pressed(K::P){s.panel=Panel::Players}
+ else if me.enemy==0&&is_key_pressed(K::F){
+ let nearest=s.actual.p.iter().filter(|p|p.id!=s.id&&p.enemy==0&&p.pos.distance(me.pos)<4.).min_by(|a,b|a.pos.distance(me.pos).total_cmp(&b.pos.distance(me.pos)));
+ if let Some(p)=nearest{s.challenge(p.id)}else{s.panel=Panel::Players}
+ }
+ else if me.enemy==0&&is_key_pressed(K::R){s.queue()}
+ else if me.enemy==0&&is_key_pressed(K::M)&&!me.queue{s.mode=(s.mode+1)%3}
+ if is_key_pressed(K::F5)||is_key_pressed(K::V){s.view=(s.view+1)%3}
+ }else if s.panel==Panel::Inventory&&is_key_pressed(K::E){s.panel=Panel::None}
+ s.capture();
+ let c=&mut s.controls;
+ c.x=0.;c.z=0.;c.sprint=false;c.shift=false;c.hold=false;
+ if s.grab{
+ if s.wait>0{s.wait-=1}else{
+ let d=mouse_delta_position();
+ let axis=|a,b|is_key_down(a) as i32 as f32-is_key_down(b) as i32 as f32;
+ c.yaw+=(-d.x*screen_width()*0.00122).clamp(-0.62,0.62)+axis(K::Right,K::Left)*s.dt*2.5;
+ c.pitch=(c.pitch+(d.y*screen_height()*0.00122).clamp(-0.5,0.5)+axis(K::Up,K::Down)*s.dt*1.92).clamp(-1.36,1.36);
+ c.z=axis(K::W,K::S);c.x=axis(K::D,K::A);
+ if is_key_pressed(K::W){s.double=get_time()-s.last_w<0.275;s.last_w=get_time()}
+ if !is_key_down(K::W){s.double=false}
+ c.sprint=s.double||is_key_down(K::LeftControl);c.shift=is_key_down(K::LeftShift);
+ c.jump|=is_key_down(K::Space);c.attack|=is_mouse_button_pressed(MouseButton::Left)||is_key_pressed(K::J);
+ c.hold=is_mouse_button_down(MouseButton::Right)||is_key_down(K::K);c.drop|=is_key_pressed(K::Q);
+ for (j,key) in KEYS.iter().enumerate(){if is_key_pressed(*key){c.slot=j}}
+ let wheel=mouse_wheel().1;if wheel.abs()>0.01{c.slot=(c.slot+if wheel>0.{8}else{1})%9}
+ }}
+}
+fn simulation(mut state:NonSendMut<Client>){
+ let s=&mut *state;if s.actual.get(s.id).is_none(){return}
+ let send=s.net.is_none()||get_time()>=s.next_send||s.controls.attack||s.controls.drop;
+ if send{
+ s.cmd(Cmd::Controls(s.controls));s.next_send=get_time()+0.014;
+ s.controls.attack=false;s.controls.drop=false;s.controls.jump=false;
+ }
+ if s.net.is_none()&&s.panel!=Panel::Pause{
+ s.acc+=s.dt;while s.acc>=STEP{s.actual.update(STEP);s.acc-=STEP}
+ }
+ let run=s.actual.get(s.id).is_some_and(|p|p.running);
+ s.fov+=((if run{6.}else{0.})-s.fov)*(1.-(-10.*s.dt).exp());
+}
+#[derive(Component)]
+struct Avatar {id:u32,enemy:u32,draw:Hero}
+fn sync(mut commands:Commands,client:bevy::prelude::NonSend<Client>,mut entities:Query<(Entity,&mut Avatar)>){
+ let w=&client.actual;
+ for (e,a) in &mut entities{if w.get(a.id).is_none(){commands.entity(e).despawn()}}
+ for p in &w.p{
+ if !entities.iter().any(|(_,a)|a.id==p.id){commands.spawn(Avatar{id:p.id,enemy:p.enemy,draw:p.clone()});}
+ }
+}
+fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
+ let s=&mut *state;
+ s.visible.p.clear();s.visible.arrows.clone_from(&s.actual.arrows);
+ for mut a in &mut entities{
+ let Some(p)=s.actual.get(a.id)else{continue};
+ let me=a.id==s.id;let dt=s.dt;
+ let mut next=p.clone();
+ if p.enemy==a.enemy&&p.pos.distance(a.draw.pos)<3.{
+ let old=&a.draw;
+ if s.net.is_some(){
+ let prediction=if me&&p.timer<=90.{let input=s.controls;(forward(input.yaw)*input.z+forward(input.yaw+1.5708)*input.x).clamp_length_max(1.)*p.vel.xz().length()}else{p.vel};
+ let smooth=1.-(-dt*if me{24.}else{18.}).exp();
+ next.pos=(old.pos+prediction*dt).lerp(p.pos,smooth);
+ next.gait=old.gait+(p.gait-old.gait)*(1.-(-dt*18.).exp());
+ next.low=old.low+(p.low-old.low)*smooth;
+ let diff=p.yaw-old.yaw;
+ next.yaw=old.yaw+diff.sin().atan2(diff.cos())*smooth;
+ }else{next.pos=old.pos.lerp(p.pos,1.-(-dt*73.).exp())}
+ }
+ if me{next.yaw=s.controls.yaw;next.pitch=s.controls.pitch}
+ a.enemy=p.enemy;a.draw=next.clone();s.visible.p.push(next)
+ }
+}
+
+fn render(mut state:NonSendMut<Client>){
+ let s=&mut *state;clear_background(color(0x77c7ed));
+ let w=screen_width();let h=screen_height();let now=get_time();
+ if s.actual.get(s.id).is_none(){
+ let before=s.panel;
+ let event=s.ui.menu(&s.name,s.skin,&mut s.mode,before==Panel::Home);
+ match event{
+ 1=>s.solo(true),2=>s.solo(false),3=>s.online(true),4=>{s.panel=Panel::Connect;s.buf.clear();clear_input_queue()},
+ 5=>s.fullscreen(),6=>s.skin=(s.skin+3)%4,7=>{s.panel=Panel::Name;s.buf.clear();clear_input_queue()},8=>s.skin=(s.skin+1)%4,
+ 9=>s.panel=Panel::Help,10=>s.quit=true,_=>{}
+ }
+ if !s.error.is_empty(){s.ui.frame(464.,90.,454.,50.,NIGHT,GOLD);s.ui.label(&s.error,691.,115.,24.,CREAM)}
+ if before==Panel::Home{return}
+ if is_key_pressed(K::Escape){s.home();return}
+ s.ui.fade();
+ if before==Panel::Help{
+ let u=&s.ui;u.frame(360.,39.,560.,638.,NIGHT,GOLD);u.label("Controls",640.,83.,46.,GOLD);
+ let rows=[("Move and aim","WASD and mouse"),("Sprint / sneak","Ctrl or double W / Shift"),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players","F / P"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
+ for (i,(a,b)) in rows.iter().enumerate(){let y=135.+i as f32*38.;u.text(a,400.,y,18.,CREAM,false);u.text(b,628.,y,18.,0xb8dbff,false)}
+ if u.button("Back",530.,600.,220.,49.,true){s.home()}
+ }else if before==Panel::Wait{s.ui.label("Joining server...",640.,340.,50.,GOLD);s.ui.label("Esc to cancel",640.,401.,25.,CREAM)}
+ else{
+ let join=before==Panel::Connect;s.text_entry(if join{65}else{14});
+ let u=&s.ui;u.frame(339.,219.,602.,288.,NIGHT,GOLD);
+ u.label(if join{"Join Server"}else{"Your name"},640.,265.,41.,GOLD);
+ u.label(if join{"Enter a host address. The default TCP port is 39815."}else{"Use up to 14 letters or numbers."},640.,308.,16.,CREAM);
+ u.frame(367.,340.,546.,55.,BLUE,0x7196b9);
+ let v=if s.buf.is_empty(){if join{&s.addr}else{&s.name}}else{&s.buf};
+ u.label(&format!("{}_",v.chars().rev().take(42).collect::<String>().chars().rev().collect::<String>()),640.,369.,25.,CREAM);
+ if u.button("Back",368.,425.,224.,50.,false){s.home()}
+ else if u.button(if join{"Connect"}else{"Save"},612.,425.,300.,50.,true)||is_key_pressed(K::Enter){
+ if join{if !s.buf.trim().is_empty(){s.addr=s.buf.trim().to_string()}s.online(false)}
+ else{let n:String=s.buf.chars().filter(|c|c.is_alphanumeric()||*c=='_').collect();if !n.is_empty(){s.name=n}s.home()}
+ }
+ }
+ return
+ }
+ let Some(me)=s.visible.get(s.id).cloned()else{return};
+ let lobby=me.enemy==0;
+ let cam=s.gfx.render(&s.visible,&me,s.view,now as f32,s.fov);
+ let u=&s.ui;
+ for p in &s.visible.p{
+ if p.id==s.id||if lobby{p.enemy!=0}else{p.id!=me.enemy}{continue}
+ let clip=cam.matrix()*(p.pos+vec3(0.,2.54,0.)).extend(1.);
+ if clip.w<0.1{continue}
+ let xy=clip.xy()/clip.w;
+ let x=((xy.x+1.)*w*0.5-u.x)/u.s;let y=((1.-xy.y)*h*0.5-u.y)/u.s;
+ if y<110.{continue}
+ u.frame(x-74.,y-18.,148.,32.,NIGHT,0x5e7292);u.label(&p.name,x,y-2.,23.,if lobby{GOLD}else{CREAM});
+ if p.flash>0.18{u.label(if p.crit{"Critical!"}else{"Hit!"},x+95.,y-25.,31.,GOLD)}
+ }
+ if lobby{
+ u.frame(28.,28.,328.,86.,NIGHT,GOLD);
+ u.text("Embervale Plaza",48.,55.,34.,GOLD,false);
+ let line=if s.net.is_none(){"Solo exploration".to_string()}else if s.host.is_some(){format!("Hosting on 39815   /   {} online",s.actual.p.len())}else{format!("{} online",s.actual.p.len())};
+ u.text(&line,48.,90.,17.,CREAM,false);
+ u.frame(866.,28.,385.,86.,NIGHT,0x687e9b);
+ u.label(if me.queue{"Searching for a rival..."}else{MODES[s.mode]},1058.,55.,32.,GOLD);
+ u.label(if s.net.is_none(){"M   Change mode      R   Practice"}else if me.queue{"R   Cancel matchmaking"}else{"M   Change mode      R   Queue"},1058.,88.,17.,CREAM);
+ u.frame(274.,650.,732.,43.,NIGHT,0x536c8e);
+ u.label(if s.net.is_some(){"F   Challenge     P   Players     T   Chat     V   Camera     Esc   Menu"}else{"WASD   Move     Space   Jump     V   Camera     Esc   Menu"},640.,671.,23.,CREAM);
+ }else{
+ for (j,p) in [Some(&me),s.visible.get(me.enemy)].iter().enumerate(){
+ if let Some(p)=p{
+ let x=if j==0{218.}else{728.};u.frame(x,27.,334.,71.,NIGHT,GOLD);
+ u.text(&p.name,x+17.,52.,29.,CREAM,false);u.label(&p.hp.to_string(),x+298.,52.,27.,CREAM);
+ u.rect(x+16.,75.,302.,12.,0x422237);u.rect(x+16.,75.,302.*p.hp as f32/100.,12.,if j==0{0x6ce6a4}else{0xff584f});
+ }}
+ let secs=me.timer.ceil().min(90.) as i32;u.frame(568.,24.,144.,82.,NIGHT,GOLD);u.label(&format!("{}:{:02}",secs/60,secs%60),640.,52.,37.,GOLD);
+ u.label(MODES[me.mode],640.,84.,17.,CREAM);
+ if me.timer>90.{u.label(&((me.timer-90.).ceil() as i32).to_string(),640.,241.,86.,GOLD)}
+ u.frame(380.,627.,520.,67.,NIGHT,0x6585ae);
+ for i in 0..9{
+ let x=388.+i as f32*56.;u.frame(x,634.,54.,53.,BLUE,if i==s.controls.slot{GOLD}else{0x465d77});
+ u.text(&(i+1).to_string(),x+3.,642.,12.,CREAM,false);
+ if me.gear[i]!=0{u.icon(if me.gear[i]==1{2}else{1},x+30.,662.,44.)}
+ }
+ if me.charge>0.{u.rect(577.,392.,126.,9.,NIGHT);u.rect(580.,394.,me.charge*120.,5.,GOLD)}
+ u.label(if me.blocking{"Blocking"}else if me.weapon()==1{"Left click to strike    /    Right click to block"}else if me.weapon()==2{"Hold right click to draw    /    Release to fire"}else{"Empty hand"},640.,607.,21.,CREAM);
+ }
+ if me.flash>0.26{draw_rectangle_lines(0.,0.,w,h,23.,Color::new(1.,0.14,0.08,0.62))}
+ if s.view!=2{for (width,col) in [(4.,BLACK),(2.,WHITE)]{
+ draw_line(w*0.5-9.,h*0.5,w*0.5+9.,h*0.5,width,col);draw_line(w*0.5,h*0.5-9.,w*0.5,h*0.5+9.,width,col)
+ }}
+ if s.until>now{u.label(&s.toast,640.,157.,29.,GOLD)}
+ if me.result!=0{
+ u.fade();u.frame(410.,201.,460.,310.,NIGHT,GOLD);u.label(match me.result{1=>"Victory!",2=>"Draw",_=>"Defeat"},640.,263.,59.,GOLD);
+ u.label(&format!("{}   /   {} HP remaining",MODES[me.mode],me.hp),640.,317.,18.,CREAM);
+ if u.button("Return to lobby",450.,361.,380.,50.,true)||is_key_pressed(K::Enter){s.cmd(Cmd::Leave)}
+ else if u.button("Main menu",450.,429.,380.,46.,false){s.home()}
+ return
+ }
+ if me.invite!=0{
+ let n=s.actual.get(me.invite).map(|p|p.name.as_str()).unwrap_or("A player");
+ u.fade();u.frame(389.,230.,502.,240.,NIGHT,GOLD);u.label("Duel challenge",640.,280.,42.,GOLD);u.label(&format!("{n} invites you to a {}",MODES[me.imode]),640.,334.,18.,CREAM);
+ if u.button("Accept",425.,384.,203.,51.,true)||is_key_pressed(K::Y){s.cmd(Cmd::Accept)}
+ else if u.button("Decline",650.,384.,203.,51.,false)||is_key_pressed(K::N){s.cmd(Cmd::Decline)}
+ return
+ }
+ if s.panel!=Panel::Chat{
+ for (j,line) in s.actual.chat.iter().rev().take(3).enumerate(){
+ let y=593.-j as f32*26.;u.rect(23.,y-13.,344.,26.,NIGHT);
+ u.text(&line.chars().take(36).collect::<String>(),32.,y,15.,CREAM,false)}
+ }
+ if s.panel==Panel::Chat{
+ s.text_entry(100);let u=&s.ui;u.frame(28.,270.,860.,357.,NIGHT,GOLD);u.text("Server chat",47.,300.,31.,GOLD,false);
+ for (j,line) in s.actual.chat.iter().rev().take(8).enumerate(){u.text(&line.chars().take(100).collect::<String>(),48.,535.-j as f32*27.,15.,CREAM,false)}
+ u.frame(45.,566.,822.,42.,BLUE,0x7588a1);u.text(&format!("{}_",s.buf),56.,586.,15.,GOLD,false);
+ if is_key_pressed(K::Enter){if !s.buf.trim().is_empty(){s.cmd(Cmd::Talk(s.buf.clone()))}s.panel=Panel::None}
+ }else if s.panel==Panel::Pause{
+ u.fade();u.frame(410.,161.,460.,398.,NIGHT,GOLD);u.label("Game menu",640.,213.,48.,GOLD);
+ if u.button("Resume",446.,266.,388.,50.,true){s.panel=Panel::None}
+ else if u.button("Toggle fullscreen",446.,332.,388.,49.,false){s.fullscreen()}
+ else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,398.,388.,49.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
+ else if u.button(if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,466.,388.,48.,false){s.home()}
+ }else if s.panel==Panel::Inventory{
+ u.fade();u.frame(340.,215.,600.,285.,NIGHT,GOLD);u.label("Equipment",640.,268.,46.,GOLD);
+ for i in 0..9{let x=375.+i as f32*59.;if u.button(&(i+1).to_string(),x,345.,53.,43.,false){s.controls.slot=i;s.panel=Panel::None}
+ if me.gear[i]!=0{u.icon(if me.gear[i]==1{2}else{1},x+26.,318.,42.)}}
+ if u.button("Close",530.,420.,220.,45.,true){s.panel=Panel::None}
+ }else if s.panel==Panel::Players||is_key_down(K::Tab){
+ u.fade();u.frame(342.,42.,596.,636.,NIGHT,GOLD);u.label("Players",640.,90.,43.,GOLD);
+ u.label(&format!("{}    /    {} connected",MODES[s.mode],s.actual.p.len()),640.,134.,17.,CREAM);
+ let mut target=None;
+ for (j,p) in s.actual.p.iter().filter(|p|!p.bot).enumerate(){
+ let x=372.+(j/8)as f32*283.;let y=190.+(j%8)as f32*50.;
+ u.text(&p.name,x,y,22.,CREAM,false);
+ if p.id==s.id{u.label("You",x+193.,y,20.,GOLD)}
+ else if p.enemy!=0{u.label("In duel",x+193.,y,20.,CREAM)}
+ else if lobby&&s.panel==Panel::Players&&u.button("Duel",x+142.,y-16.,96.,34.,false){target=Some(p.id)}
+ }
+ if s.net.is_none(){u.label("Host or join a server to meet other players.",640.,357.,18.,CREAM)}
+ if let Some(id)=target{s.challenge(id)}
+ else if s.panel==Panel::Players&&u.button("Close",535.,593.,210.,46.,true){s.panel=Panel::None}
+ }
+}
+struct Embervale;
+impl Plugin for Embervale{
+ fn build(&self,app:&mut App){app.add_systems(Update,(input,simulation,sync,motion,render).chain());}
+}
+fn main(){
+ let args:Vec<_>=std::env::args().collect();
+ if args.iter().any(|v|v=="--network-test"){net::check();return}
+ if args.iter().any(|v|v=="--server"){let (_,keep)=net::host(net::PORT).expect("Port unavailable");let _keep=keep;loop{std::thread::park()}}
+ let smoke=args.iter().any(|v|v=="--smoke");
+ macroquad::Window::from_config(Conf{window_title:"Embervale".into(),window_width:1280,window_height:720,sample_count:4,window_resizable:true,..Default::default()},async move{
+ let mut app=App::new();let mut client=Client::new();client.smoke=smoke;
+ app.insert_non_send_resource(client).add_plugins(Embervale);
+ let mut frame=0;
+ loop{
+ app.update();
+ let mut s=app.world_mut().non_send_resource_mut::<Client>();
+ if s.quit{break}
+ if smoke{
+ if frame==4{get_screen_data().export_png("test-menu.png");s.solo(true)}
+ if frame==20{get_screen_data().export_png("test-third.png");s.view=0}
+ if frame==35{get_screen_data().export_png("test-first.png");break}
+ frame+=1
+ }
+ drop(s);next_frame().await;
+ }
+ });
+}
