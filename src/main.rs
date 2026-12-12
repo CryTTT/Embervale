@@ -13,12 +13,12 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
 struct Client{
  ui:Ui,gfx:Graphics,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
- controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,last_w:f64,double:bool,fov:f32,smoke:bool,silent:bool,just_chat:bool,server_ip:String
+ controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,last_w:f64,double:bool,fov:f32,smoke:bool,smoke_frame:u32,silent:bool,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui.sky.clone(),ui::image(include_bytes!("../assets/arena.png")));
- Self{ui,gfx,actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:1,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,last_w:-1.,double:false,fov:0.,smoke:false,silent:false,just_chat:false,server_ip:String::new()}
+ Self{ui,gfx,actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,last_w:-1.,double:false,fov:0.,smoke:false,smoke_frame:0,silent:false,just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
@@ -55,7 +55,7 @@ impl Client{
 }
 fn input(mut state:NonSendMut<Client>){
  let s=&mut *state;
- s.dt=get_frame_time().clamp(0.0001,0.06);s.ui.resize();
+ s.dt=if s.smoke{1./60.}else{get_frame_time().clamp(0.0001,0.1)};s.ui.resize();
  s.just_chat=false;
  if is_key_pressed(K::B)&&matches!(s.panel,Panel::None|Panel::Home){s.silent=!s.silent;if !s.silent{audio::cue(0)}s.tell(if s.silent{"Sound off"}else{"Sound on"})}
  if is_key_pressed(K::F11){s.fullscreen()}
@@ -69,7 +69,7 @@ fn input(mut state:NonSendMut<Client>){
  let restart=me.result==0 && s.visible.get(s.id).is_some_and(|p|p.result!=0);
  if me.enemy!=s.prev_enemy || restart{
  s.controls=Input{yaw:me.yaw,pitch:me.pitch,..Default::default()};s.prev_enemy=me.enemy;s.panel=Panel::None;
- s.mode=if me.enemy!=0{me.mode}else{s.mode};s.wait=2;
+ s.mode=if me.enemy!=0{me.mode}else{s.mode};s.wait=2;s.last_w=-1.;s.double=false;
  }
  if me.result!=0{s.panel=Panel::None}
  if is_key_pressed(K::Escape)&&me.result==0{
@@ -86,30 +86,41 @@ fn input(mut state:NonSendMut<Client>){
  }
  else if me.enemy==0&&is_key_pressed(K::R){s.queue()}
  else if me.enemy==0&&is_key_pressed(K::M)&&!me.queue{s.mode=(s.mode+1)%3}
- if is_key_pressed(K::F5)||is_key_pressed(K::V){s.view=(s.view+1)%3}
+ if is_key_pressed(K::F5)||is_key_pressed(K::V){s.view=(s.view+1)%3;s.tell(["First person","Third person","Front view"][s.view as usize])}
  }else if s.panel==Panel::Inventory&&is_key_pressed(K::E){s.panel=Panel::None}
  s.capture();
  let c=&mut s.controls;
  c.x=0.;c.z=0.;c.sprint=false;c.shift=false;c.hold=false;
+ if s.smoke {
+     let frame=s.smoke_frame;
+     c.z=if (7..=58).contains(&frame){1.}else{0.};
+     c.sprint=true;
+     c.jump=frame==25;
+     c.attack=frame==60;
+     c.hold=(73..83).contains(&frame);
+     return
+ }
  if s.grab{
- if s.wait>0{s.wait-=1}else{
- let d=mouse_delta_position();
+ let d=if s.wait>0{s.wait-=1;Vec2::ZERO}else{mouse_delta_position()};
  let axis=|a,b|is_key_down(a) as i32 as f32-is_key_down(b) as i32 as f32;
  c.yaw+=(-d.x*screen_width()*0.00122).clamp(-0.62,0.62)+axis(K::Right,K::Left)*s.dt*2.5;
  c.pitch=(c.pitch+(d.y*screen_height()*0.00122).clamp(-0.5,0.5)+axis(K::Up,K::Down)*s.dt*1.92).clamp(-1.36,1.36);
  c.z=axis(K::W,K::S);c.x=axis(K::D,K::A);
- if is_key_pressed(K::W){s.double=get_time()-s.last_w<0.275;s.last_w=get_time()}
+ if is_key_pressed(K::W){s.double=get_time()-s.last_w<0.35;s.last_w=get_time()}
  if !is_key_down(K::W){s.double=false}
  c.sprint=s.double||is_key_down(K::LeftControl);c.shift=is_key_down(K::LeftShift);
  c.jump|=is_key_pressed(K::Space)||is_key_down(K::Space);c.attack|=is_mouse_button_pressed(MouseButton::Left)||is_key_pressed(K::J);
  c.hold=is_mouse_button_down(MouseButton::Right)||is_key_down(K::K);c.drop|=is_key_pressed(K::Q);
  for (j,key) in KEYS.iter().enumerate(){if is_key_pressed(*key){c.slot=j}}
  let wheel=mouse_wheel().1;if wheel.abs()>0.01{c.slot=(c.slot+if wheel>0.{8}else{1})%9}
- }}
+ }
 }
 fn simulation(mut state:NonSendMut<Client>){
  let s=&mut *state;if s.actual.get(s.id).is_none(){return}
- let send=s.net.is_none()||get_time()>=s.next_send||s.controls.attack||s.controls.drop;
+ let edge=[K::W,K::S,K::A,K::D,K::LeftControl,K::LeftShift,K::Space].into_iter()
+     .any(|k|is_key_pressed(k)||is_key_released(k))
+     ||is_mouse_button_pressed(MouseButton::Right)||is_mouse_button_released(MouseButton::Right);
+ let send=s.net.is_none()||get_time()>=s.next_send||s.controls.attack||s.controls.drop||edge;
  if send{
  s.cmd(Cmd::Controls(s.controls));s.next_send=get_time()+0.014;
  s.controls.attack=false;s.controls.drop=false;s.controls.jump=false;
@@ -149,7 +160,7 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
  if p.enemy==a.enemy&&p.result==a.draw.result&&p.pos.distance(a.draw.pos)<3.{
  let old=&a.draw;
  if s.net.is_some(){
- let prediction=if me&&p.timer<=90.{let input=s.controls;(forward(input.yaw)*input.z+forward(input.yaw+1.5708)*input.x).clamp_length_max(1.)*p.vel.xz().length()}else{p.vel};
+ let prediction=if me{let input=s.controls;(forward(input.yaw)*input.z+forward(input.yaw+1.5708)*input.x).clamp_length_max(1.)*p.vel.xz().length()}else{p.vel};
  let smooth=1.-(-dt*if me{24.}else{18.}).exp();
  next.pos=(old.pos+prediction*dt).lerp(p.pos,smooth);
  next.gait=old.gait+(p.gait-old.gait)*(1.-(-dt*18.).exp());
@@ -233,9 +244,10 @@ fn render(mut state:NonSendMut<Client>){
  u.text(&p.name,x+17.,52.,29.,CREAM,false);u.label(&p.hp.to_string(),x+298.,52.,27.,CREAM);
  u.rect(x+16.,75.,302.,12.,0x422237);u.rect(x+16.,75.,302.*p.hp as f32/100.,12.,if j==0{0x6ce6a4}else{0xff584f});
  }}
- let secs=me.timer.ceil().min(90.) as i32;u.frame(568.,24.,144.,82.,NIGHT,GOLD);u.label(&format!("{}:{:02}",secs/60,secs%60),640.,52.,37.,GOLD);
- u.label(MODES[me.mode],640.,84.,17.,CREAM);
- if me.timer>90.{u.label(&((me.timer-90.).ceil() as i32).to_string(),640.,179.,72.,GOLD)}
+ u.frame(564.,27.,152.,71.,NIGHT,GOLD);
+ u.label(MODES[me.mode],640.,49.,18.,CREAM);
+ let status=if me.blocking{"BLOCK"}else if me.running{"SPRINT"}else if me.low>0.12{"SNEAK"}else if me.charge>0.{"DRAW"}else{"DUEL"};
+ u.label(status,640.,78.,20.,GOLD);
  u.frame(380.,627.,520.,67.,NIGHT,0x6585ae);
  for i in 0..9{
  let x=388.+i as f32*56.;u.frame(x,634.,54.,53.,BLUE,if i==s.controls.slot{GOLD}else{0x465d77});
@@ -331,11 +343,29 @@ fn main(){
  if s.quit{break}
  if smoke{
  if frame==4{get_screen_data().export_png("test-menu.png");s.solo(true)}
- if frame==10{s.view=1;}
- if frame==20{get_screen_data().export_png("test-third.png");s.view=0}
- if frame==35{get_screen_data().export_png("test-first.png");s.fullscreen()}
- if frame==53{get_screen_data().export_png("test-full.png");s.fullscreen()}
- if frame==65{break}
+ if frame==6{assert_eq!(s.view,0);get_screen_data().export_png("test-first.png");s.view=1;}
+ if frame==20{
+     let p=s.visible.get(s.id).unwrap();
+     assert!(p.running && p.pos.z<5.7 && p.gait>1.);
+     get_screen_data().export_png("test-third.png");
+ }
+ if frame==40{
+     assert!(s.visible.get(s.id).unwrap().pos.y>1.);
+     get_screen_data().export_png("test-jump.png");
+     s.view=0
+ }
+ if frame==66{
+     assert!(s.visible.get(s.id).unwrap().attack>0.);
+     get_screen_data().export_png("test-swing.png");
+ }
+ if frame==79{
+     assert!(s.visible.get(s.id).unwrap().blocking);
+     get_screen_data().export_png("test-block.png");
+     s.fullscreen()
+ }
+ if frame==98{get_screen_data().export_png("test-full.png");s.fullscreen()}
+ if frame==108{break}
+ s.smoke_frame=frame+1;
  frame+=1
  }
  drop(s);next_frame().await;

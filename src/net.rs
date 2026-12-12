@@ -85,7 +85,7 @@ pub fn check(){
  let mut won=false;
  for n in 0..520{
  let (_,w)=recv(&a);let me=w.get(x).unwrap();
- if me.enemy!=0{let q=w.get(y).unwrap();let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.timer,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
+ if me.enemy!=0{let q=w.get(y).unwrap();let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.elapsed,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
  b.tx.send(Cmd::Controls(Input::default())).unwrap();
  if me.result==1{won=true;break}
  }
@@ -107,7 +107,7 @@ pub fn check(){
  wait_for(&b,|a,b|a.rematch && b.result == -1);
  b.tx.send(Cmd::Rematch).unwrap();
  for link in [&a,&b] {
-     wait_for(link,|a,b|a.timer>90. && b.timer>90. && a.hp==100 && b.hp==100
+     wait_for(link,|a,b|a.elapsed<2. && b.elapsed<2. && a.hp==100 && b.hp==100
          && a.result==0 && b.result==0 && a.mode==2 && b.mode==2);
  }
  let _=stop.send(());

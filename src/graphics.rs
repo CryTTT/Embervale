@@ -821,12 +821,12 @@ impl Graphics{
  let d=b.v.normalize_or_zero();self.rod(b.pos,b.pos-d*0.66,0.022,TAN);self.ball(b.pos,Vec3::splat(0.052),SILVER);
  self.ball(b.pos-d*0.62,Vec3::splat(0.055),SNOW)
  }}
- if view==0&&me.enemy!=0{
+ if view==0{
  let skin=me.skin.min(3);
  let cloth=[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin];
  let arm_col=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
  let swing=(me.attack/0.22*PI).sin();let tilt=if me.blocking{1.12}else{0.21+swing*1.23};
- let anchor=eye+right*(0.445-swing*0.34)+f*(0.61+me.charge*0.18)-up*(0.293-0.08*swing+0.012*sway);
+ let anchor=eye+right*(0.425-swing*0.34+0.028*sway)+f*(0.61+me.charge*0.18)-up*(0.285-0.08*swing+0.028*sway.abs()+0.004*(time*2.7).sin());
  let turn=Quat::from_rotation_y(-me.yaw)*Quat::from_rotation_x(me.pitch);
  let r=turn*Quat::from_rotation_z(if me.blocking{1.05}else{0.25})*Quat::from_rotation_x(-tilt);
  self.weapon(anchor,r,me.weapon(),me.charge,0.54);
