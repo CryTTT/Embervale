@@ -23,19 +23,25 @@ pub struct Hero{
  #[serde(default)] pub rematch:bool,
  #[serde(skip)] last_damage:i32,
  #[serde(skip)] recovery:f32,
- #[serde(default)] pub waiting:bool
+ #[serde(default)] pub waiting:bool,
+ #[serde(default)] pub course:Option<usize>,
+ #[serde(default)] pub checkpoint:usize,
+ #[serde(default)] pub respawns:u32,
+ #[serde(default)] pub float:Option<(Vec3,Vec3)>,
+ #[serde(skip)] cast:bool,
+ #[serde(skip)] rod_delay:f32
 }
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,jump_pending:false,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false}
+ Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,jump_pending:false,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low)}
  pub fn weapon(&self)->u8{self.gear[self.slot]}
  pub fn walk(&mut self,dt:f32){
  let c=self.input;self.yaw=c.yaw;self.pitch=c.pitch;
- let grounded=self.pos.y<=0.001;
+ let grounded=self.course.map_or(self.pos.y<=0.001,|i|self.on_course_ground(i));
  if c.z<=0.||c.shift||self.blocking||self.charge>0.{self.running=false;self.spent=false}
  else if c.sprint&&!self.spent{self.running=true}
  self.low+=((if c.shift{0.24}else{0.})-self.low)*(1.-(-18.*dt).exp());
@@ -47,9 +53,11 @@ impl Hero{
  let jump=std::mem::take(&mut self.jump_pending)||c.jump;
  if grounded&&jump{self.vel.y=8.65;if self.running{self.kb+=forward(c.yaw)*3.6}}
  let before=self.pos; self.vel.y-=29.*dt;self.pos+=(self.vel+self.kb)*dt;self.kb*=(-dt*(if grounded && self.vel.y<=0.{12.1}else{2.55})).exp();
+ if let Some(i)=self.course{self.land_on_course(before,i)}else{
  if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.}
  self.pos.x=self.pos.x.clamp(-9.7,9.7);self.pos.z=self.pos.z.clamp(-9.7,9.7);
  if self.pos.x==before.x {self.vel.x=0.;self.kb.x=0.} if self.pos.z==before.z {self.vel.z=0.;self.kb.z=0.}
+ }
  self.gait+=(self.pos-before).xz().length().min(self.vel.xz().length()*dt)*2.9;
  }
  // Intersect the actual eye ray with the player's selection box. Looking
@@ -96,7 +104,7 @@ pub struct Bolt{pub pos:Vec3,pub v:Vec3,pub owner:u32,pub target:u32,pub dmg:i32
 #[derive(Serialize,Deserialize,Clone,Default,Debug)]
 pub struct World{pub p:Vec<Hero>,pub arrows:Vec<Bolt>,pub chat:Vec<String>,pub time:f32}
 #[derive(Serialize,Deserialize,Clone,Debug)]
-pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize),Rematch}
+pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize),Rematch,Course,Checkpoint}
 impl World{
  pub fn get(&self,id:u32)->Option<&Hero>{self.p.iter().find(|p|p.id==id)}
  pub fn at(&self,id:u32)->Option<usize>{self.p.iter().position(|p|p.id==id)}
@@ -105,7 +113,7 @@ impl World{
  for p in &mut self.p{if p.id==x||p.id==y{
  let bot=p.bot;p.reset();p.bot=bot;p.waiting=bot;p.enemy=if p.id==x{y}else{x};p.mode=m;
  p.pos=vec3(0.,0.,if p.id==x{6.3}else{-6.3});p.yaw=if p.id==x{0.}else{std::f32::consts::PI};p.pitch=-0.04;
- p.input=Input{yaw:p.yaw,pitch:p.pitch,..Default::default()};p.gear[0]=if m==1{2}else{1};if m==0{p.gear[1]=2}
+ p.input=Input{yaw:p.yaw,pitch:p.pitch,..Default::default()};p.gear[0]=if m==1{2}else{1};if m==0{p.gear[1]=2;p.gear[2]=3}
  }else if p.invite==x||p.invite==y{p.invite=0}}
  }
  pub fn remove(&mut self,id:u32){
@@ -131,6 +139,7 @@ impl World{
      p.running=false;
      p.spent=false;
  }
+ p.cast|=c.hold && !p.input.hold && p.gear[c.slot]==3;
  p.jump_pending|=c.jump;
  c.attack|=p.input.attack;c.drop|=p.input.drop;p.input=c;
  }
@@ -155,6 +164,16 @@ impl World{
      }
  }
  _ if target!=0=>{}
+ Cmd::Course=>{
+    let p=&mut self.p[i];
+    if p.course.is_some(){p.course_spawn(None)}
+    else{p.checkpoint=0;p.course_spawn(Some(0))}
+ }
+ Cmd::Checkpoint if self.p[i].course.is_some()=>{
+    let p=&mut self.p[i];
+    if p.checkpoint==crate::course::FINISH{p.checkpoint=0}
+    p.course_spawn(Some(p.checkpoint))
+ }
  Cmd::Cancel=>self.p[i].queue=false,
  Cmd::Queue(m) if m<3=>{
  if let Some(j)=self.p.iter().find(|p|p.id!=id&&p.queue&&p.mode==m){self.pair(id,j.id,m)}
@@ -177,6 +196,7 @@ impl World{
  let mut starts=[Vec3::ZERO;MAX_HEROES];
  for (pos,p) in starts.iter_mut().zip(&self.p){*pos=p.pos}
  let mut swings=Vec::new();
+ let mut interrupts=Vec::new();
  for i in 0..self.p.len(){
  let enemy=self.p[i].enemy;let other=self.at(enemy).map(|j|starts[j]);
  let p=&mut self.p[i];
@@ -212,6 +232,29 @@ impl World{
  let dir=forward(c.yaw);
  if let Some((at,slot,w,when))=p.drop{if self.time>when&&p.pos.distance(at)<1.25{p.gear[slot]=w;p.drop=None}}
  if c.drop&&p.drop.is_none()&&p.weapon()>0{let mut at=p.pos+dir*1.8;at.y=0.;at=at.clamp(Vec3::splat(-9.6),Vec3::splat(9.6));p.drop=Some((at,p.slot,p.weapon(),self.time+0.65));p.gear[p.slot]=0;}
+ p.rod_delay=(p.rod_delay-dt).max(0.);
+ if p.weapon()!=3 {p.float=None}
+ else if p.cast {
+     if p.float.is_some(){p.float=None}
+     else if p.rod_delay<=0.{
+         let aim=look(c.yaw,c.pitch);
+         p.float=Some((p.eye()+aim*0.32,aim*18.+Vec3::Y*1.25));
+         p.rod_delay=0.65;
+         p.attack=0.22;
+     }
+ }
+ p.cast=false;
+ if let Some((mut pos,mut velocity))=p.float{
+     pos+=velocity*dt;
+     velocity.y-=16.*dt;
+     let delta=pos-q;
+     p.float=if delta.xz().length()<0.46 && (0.0..=1.85).contains(&delta.y){
+         interrupts.push((enemy,vec3(velocity.x,0.,velocity.z).normalize_or_zero()));
+         None
+     }else if pos.y<0. || pos.distance(p.eye())>12. || pos.xz().abs().max_element()>10.{
+         None
+     }else{Some((pos,velocity))};
+ }
  let can_swing=!(p.blocking && c.hold && p.weapon()==1);
  p.blocking=p.weapon()==1&&c.hold;
  if p.weapon()!=2{p.charge=0.}
@@ -270,6 +313,15 @@ impl World{
  }else{return false}
  b.pos.y>0.&&b.pos.y<40.&&b.pos.x.abs()<11.&&b.pos.z.abs()<11.
  });
+ for (id,direction) in interrupts {
+     if let Some(j)=self.at(id){
+         let q=&mut self.p[j];
+         if q.flash<=0. && !q.blocking {
+             q.kb=q.kb*0.4+direction*3.8;
+             q.vel.y=q.vel.y.max(2.8);
+         }
+     }
+ }
  for (id,d,n,s,c) in hits{if let Some(j)=self.at(id){self.p[j].hit(d,n,s,c)}}
  for i in 0..self.p.len(){
  let a=&self.p[i];if a.enemy==0||a.result!=0{continue}
@@ -584,5 +636,40 @@ mod tests {
         assert_eq!(w.p[0].hp,93);
         for _ in 0..960 {w.update(STEP)}
         assert_eq!(w.p[0].hp,100);
+    }
+
+    #[test]
+    fn classic_rod_interrupts_once_without_damage_or_immunity() {
+        let mut w=lobby();
+        w.pair(1,2,0);
+        w.p[1].pos.z=1.;
+        w.act(1,Cmd::Controls(Input{slot:2,hold:true,..Default::default()}));
+        w.update(STEP);
+        assert!(w.p[0].float.is_some());
+        for _ in 0..40 {w.update(STEP)}
+        assert!(w.p[0].float.is_none() && w.p[1].kb.length()>1.);
+        assert_eq!((w.p[1].hp,w.p[1].flash),(100,0.));
+        for _ in 0..120{w.update(STEP)}
+        assert!(w.p[0].float.is_none());
+    }
+
+    #[test]
+    fn switching_slots_retracts_rod_and_guard_rejects_it() {
+        let mut w=lobby();
+        w.pair(1,2,0);
+        w.p[1].pos.z=1.;
+        let cast=Input{slot:2,hold:true,..Default::default()};
+        w.act(1,Cmd::Controls(cast));
+        w.update(STEP);
+        w.act(1,Cmd::Controls(Input::default()));
+        w.update(STEP);
+        assert!(w.p[0].float.is_none());
+        for _ in 0..90{w.update(STEP);}
+        w.act(1,Cmd::Controls(cast));
+        w.act(2,Cmd::Controls(Input{hold:true,..Default::default()}));
+        for _ in 0..50{w.update(STEP);}
+        assert!(w.p[0].float.is_none());
+        assert_eq!(w.p[1].kb,Vec3::ZERO);
+        assert_eq!(w.p[1].hp,100);
     }
 }

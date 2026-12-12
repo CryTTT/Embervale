@@ -1,4 +1,5 @@
 mod sky;
+mod characters;
 use macroquad::prelude::*;
 use crate::game::*;
 use std::collections::HashMap;
@@ -25,7 +26,23 @@ fn parse(data:&str)->Shape{
  for v in &mut points{v.1=v.1.normalize_or_zero()}
  Shape{points,faces}
 }
-const BALL:usize=0;const CAP:usize=1;const RING:usize=2;const HELM:usize=3;const TUNIC:usize=4;const TOWER:usize=5;const ROOF:usize=6;const HAT:usize=7;const TREE:usize=8;const BLADE:usize=9;const COLUMN:usize=10;const GEM:usize=11;const PAULDRON:usize=12;const EAR:usize=13;const HOOD:usize=14;const SHIELD:usize=15;const QUIVER:usize=16;const ROCK:usize=17;const LANTERN:usize=18;const ORB_LOD:usize=19;const ORB_TINY:usize=20;
+const BALL:usize=0;
+const CAP:usize=1;
+const RING:usize=2;
+const TOWER:usize=3;
+const ROOF:usize=4;
+const HAT:usize=5;
+const TREE:usize=6;
+const BLADE:usize=7;
+const COLUMN:usize=8;
+const GEM:usize=9;
+const PAULDRON:usize=10;
+const EAR:usize=11;
+const QUIVER:usize=12;
+const ROCK:usize=13;
+const LANTERN:usize=14;
+const ORB_LOD:usize=15;
+const ORB_TINY:usize=16;
 const GOLD:u32=0xffbf38;const SILVER:u32=0xc5ddfc;const INK:u32=0x201a37;const TAN:u32=0x975536;const SNOW:u32=0xfff1c7;
 const I:Quat=Quat::IDENTITY;
 const Y:Vec3=Vec3::Y;
@@ -149,7 +166,7 @@ fn quad(m:&mut Mesh,p:[Vec3;4],uv:[Vec2;4],c:Color){
 impl Graphics{
  pub fn new(ground:Texture2D)->Self{
  macro_rules! part{($n:literal)=>{parse(include_str!(concat!("../models/",$n,".obj")))}}
- let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("helm"),part!("tunic"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("hood"),part!("shield"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny")];
+ let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny")];
  let sky=sky::Sky::new();
  let mut floor=blank();floor.texture=Some(ground);
  // Bake the cool cast shadows from the walls and spires into the courtyard mesh.
@@ -552,6 +569,12 @@ impl Graphics{
  self.ball(pt(0.,0.14,0.),Vec3::splat(0.085*scale),GOLD);
  self.ball(pt(0.,0.14,0.064),Vec3::splat(0.048*scale),0x0e9df4);
  self.ball(pt(0.,-0.16,0.),Vec3::splat(0.061*scale),GOLD)
+ }else if which==3{
+     let tip=pt(0.,1.,-0.11);
+     self.rod(pt(0.,-0.2,0.),pt(0.,0.34,0.),0.036*scale,TAN);
+     self.rod(pt(0.,0.32,0.),tip,0.02*scale,0x4b2a25);
+     self.ball_lod(pt(0.,0.15,0.),Vec3::splat(0.054*scale),GOLD);
+     self.ball_lod(tip,Vec3::splat(0.03*scale),GOLD);
  }else if which==2{
  for side in [-1.,1.]{
  let mut prev=at;
@@ -568,15 +591,46 @@ impl Graphics{
  }
  }
  }
- fn shield(&mut self,at:Vec3,rot:Quat,cloth:u32,scale:f32){
-  let s=Vec3::splat(scale);
-  self.add(SHIELD,at+rot*vec3(0.,-0.25*scale,0.),vec3(0.32,0.52,0.32)*s,rot,cloth);
-  self.add(SHIELD,at+rot*vec3(0.,-0.22*scale,0.01*scale),vec3(0.35,0.46,0.28)*s,rot,GOLD);
-  self.ball(at+rot*vec3(0.,-0.02*scale,-0.045*scale),Vec3::splat(0.068*scale),GOLD);
-  self.ball(at+rot*vec3(0.,-0.02*scale,-0.072*scale),Vec3::splat(0.036*scale),0x0e9df4);
+ fn line_to_float(&mut self,tip:Vec3,p:&Hero){
+     if let Some((bob,_))=p.float{
+         for i in 0..8 {
+             let point=|j:i32|{let u=j as f32/8.;tip.lerp(bob,u)-Y*(0.48*u*(1.-u))};
+             self.rod(point(i),point(i+1),0.009,INK);
+         }
+         self.ball_lod(bob,Vec3::splat(0.087),0xef3936);
+         self.ball_lod(bob+Y*0.052,Vec3::splat(0.064),SNOW);
+     }
+ }
+ fn trail(&mut self,step:usize,time:f32){
+     use crate::course::*;
+     for i in step.saturating_sub(10)..=(step+34).min(FINISH){
+         let (pos,w)=platform(i);
+         let checkpoint=i%INTERVAL==0;
+         let trim=if checkpoint{GOLD}else if i==step+1{0x54fbd6}else{0x487485};
+         let stone=if checkpoint{0xf8dc97}else if i==step+1{0x94ffe5}else{[0xd4ddcf,0xd3d5ed,0xf0d6b1][(i/10)%3]};
+         self.block_box(pos-Y*0.32,vec3(w*0.91,0.43,w*0.91),0x2c415e);
+         self.block_box(pos-Y*0.14,vec3(w,0.1,w),trim);
+         self.block_box(pos-Y*0.05,vec3(w,0.1,w),stone);
+         self.add(GEM,pos-Y*0.95,vec3(0.46,0.9,0.46),I,trim);
+         if i<FINISH {
+             let d=platform(i+1).0-pos;
+             let f=vec3(d.x,0.,d.z).normalize();
+             let tip=pos+Y*0.024+f*0.36;
+             for side in [-1.,1.]{
+                 self.rod(tip,tip-f*0.38+f.cross(Y)*side*0.32,0.04,0x174263);
+             }
+         }
+         if checkpoint{
+             for sign in [-1.,1.]{
+                 let post=pos+pos.xz().normalize().extend(0.).xzy()*sign*1.42;
+                 self.add(COLUMN,post,vec3(0.14,1.3,0.14),I,0x28435a);
+                 self.add(GEM,post+Y*(1.62+0.09*(time*2.+sign).sin()),vec3(0.18,0.36,0.18),Quat::from_rotation_y(time),GOLD);
+             }
+         }
+     }
  }
  fn foot_local(anim:&AnimState,move_dir:Vec2,move_blend:f32,run_blend:f32,idle_sway:f32,air_vy:f32,side:f32)->(Vec3,f32,f32){
-  let lat_half=0.105;
+  let lat_half=0.079;
   let fwd_half=0.355;
   let phase=(anim.stride_phase+if side>0.{0.}else{PI}).rem_euclid(TAU);
   let (sweep,lift)=if phase<PI{
@@ -585,253 +639,19 @@ impl Graphics{
    let u=(phase-PI)/PI;
    (1.-2.*u,0.)
   };
-  // Stance width 0.155 > lat_half 0.105 guarantees feet never cross the centerline during strafing
+  // Stance width 0.125 > lat_half 0.079 guarantees feet never cross the centerline during strafing
   let ground_foot=vec3(
-   0.155*side+idle_sway*0.3+move_dir.x*lat_half*sweep*move_blend,
+   0.125*side+idle_sway*0.3+move_dir.x*lat_half*sweep*move_blend,
    0.105+lift*move_blend,
    move_dir.y*fwd_half*sweep*move_blend
   );
   let air_foot=vec3(
-   0.155*side,
+   0.125*side,
    0.105+if side>0.{0.16*air_vy.max(0.)+0.04}else{0.06}+(-air_vy).max(0.)*0.03,
    if side>0.{-0.14*air_vy.max(0.)}else{0.18}
   );
   (ground_foot.lerp(air_foot,anim.air_blend),lift,phase)
  }
- fn hero(&mut self,p:&Hero,anim:&AnimState,t:f32,own:bool){
-  let r=Quat::from_rotation_y(-p.yaw);
-  let horiz_speed=anim.smooth_vel.length();
-  let move_blend=(horiz_speed/0.45).clamp(0.,1.);
-  let run_blend=((horiz_speed-3.5)/2.2).clamp(0.,1.);
-  let ground_blend=1.-anim.air_blend;
-  let local_v=(r.inverse()*vec3(anim.smooth_vel.x,0.,anim.smooth_vel.y)).xz();
-  let move_dir=if horiz_speed>0.08{local_v/horiz_speed}else{vec2(0.,-1.)};
-
-  // Natural idle breathing (phased per character) & subtle weight shift
-  let phase_id=(p.id%257) as f32;
-  let breath_phase=t*2.35+phase_id*1.73;
-  let breath=breath_phase.sin();
-  let idle_sway=(t*1.05+(phase_id*2.17)).sin()*0.012*(1.-move_blend)*ground_blend;
-
-  // Double-bounce locomotion rise + breathing + landing squash
-  let double_bounce=(anim.stride_phase*2.).cos().abs();
-  let stride_bob=(0.018+0.024*run_blend)*double_bounce*move_blend*ground_blend;
-  let jump_tuck=if anim.air_blend>0.01{0.03*anim.air_blend*(p.vel.y.clamp(-8.,8.)/8.)}else{0.};
-  let rise=stride_bob+0.012*breath*(1.-0.5*move_blend)+jump_tuck-anim.land_squash-p.low;
-
-  // Torso lean (forward into sprint, lateral bank on strafe/turn) & counter-rotation
-  let fwd_lean=(0.05+0.15*run_blend)*move_blend*(-move_dir.y)*ground_blend+anim.land_squash*0.55;
-  let side_bank=(-move_dir.x*0.07*move_blend+anim.yaw_vel*0.022).clamp(-0.18,0.18);
-  let stride_cos=anim.stride_phase.cos();
-  let torso_twist=-stride_cos*(0.09+0.07*run_blend)*move_blend*ground_blend;
-  let torso_rot=r*Quat::from_rotation_y(torso_twist)*Quat::from_rotation_x(-fwd_lean)*Quat::from_rotation_z(-side_bank);
-
-  let o=|x:f32,y:f32,z:f32|p.pos+r*vec3(x+idle_sway,y+rise,z);
-  let t_pt=|x:f32,y:f32,z:f32|p.pos+r*vec3(idle_sway,0.62+rise,0.)+torso_rot*vec3(x,y-0.62,z);
-
-  let skin=p.skin.min(3);
-  let cloth=if p.flash>0.33{0xfa493a}else{[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin]};
-  let body=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
-  let swing=(PI*(p.attack/0.22)).sin();
-  let mut hand=Vec3::ZERO;
-
-  let air_vy=(p.vel.y/9.).clamp(-1.,1.);
-
-  for side in [-1.,1.]{
-   let (local_foot,lift,phase)=Self::foot_local(anim,move_dir,move_blend,run_blend,idle_sway,air_vy,side);
-   let foot=p.pos+r*local_foot;
-
-   let hip=o(0.145*side,0.62,0.);
-   let knee_bend=0.09+0.08*lift*move_blend+anim.land_squash*0.55+anim.air_blend*(if side>0.{0.14}else{0.05});
-   let knee=(foot+hip)*0.5+r*vec3(0.015*side*anim.land_squash,0.02*anim.land_squash,-knee_bend);
-   let leg_col=if skin==0{0x3c4d6d}else if skin==2{0x2b1d47}else{INK};
-   let shin_col=if skin==0{SILVER}else{TAN};
-   self.rod(hip,knee,0.11,leg_col);self.rod(knee,foot,0.109,shin_col);
-   self.ball_lod(knee,vec3(0.116,0.122,0.118),body);
-   self.add(GEM,knee+r*vec3(0.,0.,-0.109),vec3(0.047,0.067,0.024),r,GOLD);
-   let boot_col=if skin==0{0x384664}else if skin==2{0x44226e}else{0x5c342b};
-   let foot_pitch=if phase<PI&&anim.air_blend<0.5{phase.sin()*0.25*move_blend}else{0.};
-   let foot_rot=r*Quat::from_rotation_x(foot_pitch);
-   self.add(CAP,foot+r*vec3(0.,0.06,0.),vec3(0.122,0.085,0.122),r,if skin==0{GOLD}else{0x734028});
-   self.add(BALL,foot+r*vec3(0.,0.,-0.065),vec3(0.138,0.12,0.215),foot_rot,boot_col);
-
-   // Contralateral arm swing: left arm swings opposite to left leg
-   let arm_phase=(anim.stride_phase+if side>0.{PI}else{0.}).rem_euclid(TAU);
-   let arm_arc=arm_phase.cos()*move_blend;
-   let shoulder=t_pt(side*0.304,1.105+0.012*breath,0.);
-   let wrist=if side>0.&&p.weapon()!=0{
-    if p.blocking{
-     t_pt(0.18,0.96,-0.32)
-    }else if p.charge>0.{
-     t_pt(0.32,0.98,-0.30-p.charge*0.22)
-    }else if p.attack>0.{
-     t_pt(0.405-swing*0.36,0.87+swing*0.35,-0.32-swing*0.48)
-    }else{
-     t_pt(0.39,0.83+0.02*breath+0.05*arm_arc*ground_blend,-0.28+0.09*arm_arc*ground_blend)
-    }
-   }else if side<0.&&p.blocking&&p.weapon()==1{
-    t_pt(-0.18,0.98,-0.34)
-   }else{
-    let air_arm_y=0.14*anim.air_blend;
-    let air_arm_x=0.08*anim.air_blend;
-    t_pt(
-     side*(0.37+air_arm_x),
-     0.72+0.014*breath+0.05*arm_arc.max(0.)*ground_blend+air_arm_y,
-     -0.11+0.20*arm_arc*ground_blend*(1.+0.35*run_blend)
-    )
-   };
-   let elbow_back=0.085+0.06*run_blend*move_blend;
-   let elbow=(shoulder+wrist)*0.5+torso_rot*vec3(side*0.075,-0.04,elbow_back);
-   self.rod(shoulder,elbow,0.10,cloth);self.rod(elbow,wrist,0.09,body);
-   // Layered shoulder pauldron/mantle per hero
-   let pauldron_col=match skin{0=>SILVER,1=>0x1d7042,2=>0x4a1d8c,_=>0xd94338};
-   let pauldron_rot=torso_rot*Quat::from_rotation_z(-side*0.32);
-   self.add(PAULDRON,shoulder+torso_rot*vec3(side*0.03,-0.06,0.),vec3(0.19,0.20,0.20),pauldron_rot,pauldron_col);
-   if skin==0||skin==2{
-    self.add(RING,shoulder+torso_rot*vec3(side*0.03,-0.02,0.),vec3(0.165,0.22,0.165),pauldron_rot,GOLD);
-   }
-   // Wrist gauntlet/cuff & hand
-   let cuff_pos=elbow.lerp(wrist,0.72);
-   self.add(CAP,cuff_pos,vec3(0.105,0.085,0.105),Quat::from_rotation_arc(Y,(wrist-elbow).normalize_or_zero()),if skin==0{GOLD}else{TAN});
-   self.ball_lod(wrist,Vec3::splat(0.115),if skin==0{SILVER}else if skin==3{SNOW}else{TAN});
-   if side<0.&&p.blocking&&p.weapon()==1{
-    self.shield(wrist+torso_rot*vec3(-0.04,0.04,-0.08),torso_rot*Quat::from_rotation_y(0.25),cloth,1.0);
-   }
-   if side>0.{hand=wrist}
-  }
-
-  // Torso with subtle breathing expansion, belt, buckle & side pouches
-  let chest_scale=1.+0.018*breath;
-  self.add(TUNIC,t_pt(0.,0.51,0.),vec3(0.325*chest_scale,0.73,0.237*chest_scale),torso_rot,cloth);
-  if skin==0{
-   // Sun Knight chestplate & gold trim
-   self.add(PAULDRON,t_pt(0.,0.86,-0.03),vec3(0.31*chest_scale,0.34,0.24*chest_scale),torso_rot*Quat::from_rotation_x(0.08),SILVER);
-   self.ball_tiny(t_pt(0.,1.02,-0.22),Vec3::splat(0.055),GOLD);
-  }else if skin==1{
-   // Wildwood Ranger leather quiver & arrows on back
-   let q_rot=torso_rot*Quat::from_rotation_z(-0.42)*Quat::from_rotation_x(0.22);
-   self.add(QUIVER,t_pt(-0.06,0.82,0.22),vec3(0.095,0.44,0.095),q_rot,TAN);
-   for f in [-0.03,0.,0.03]{
-    let tip=t_pt(-0.06,0.82,0.22)+q_rot*vec3(f,0.52,0.);
-    self.rod(t_pt(-0.06,0.82,0.22)+q_rot*vec3(f,0.36,0.),tip,0.014,SNOW);
-    self.ball_tiny(tip,Vec3::splat(0.032),0xf89e31);
-   }
-  }else if skin==2{
-   // Star Mage celestial chest amulet
-   self.add(GEM,t_pt(0.,1.04,-0.225),vec3(0.065,0.11,0.045),torso_rot,0x47eaff);
-  }else if skin==3{
-   // Fox Scout cream fur chest ruff
-   self.add(PAULDRON,t_pt(0.,0.95,-0.04),vec3(0.27*chest_scale,0.24,0.23*chest_scale),torso_rot,SNOW);
-  }
-  self.add(CAP,t_pt(0.,0.805,0.),vec3(0.272*chest_scale,0.115,0.224*chest_scale),torso_rot,if skin==2{0x361568}else{TAN});
-  self.add(GEM,t_pt(0.,0.804,-0.225),vec3(0.072,0.072,0.045),torso_rot,GOLD);
-  for side in [-1.,1.]{
-   self.ball_tiny(t_pt(side*0.255,0.77,0.02),vec3(0.07,0.085,0.095),if skin==0{0x5c342b}else{0x734028});
-  }
-
-  // Contrasting woven hem and embroidery follow the torso rather than the legs.
-  let edging=[0xffcd65,0xa3de90,0x8eeadf,0xffdfa2][skin];
-  self.add(RING,t_pt(0.,0.552,0.),vec3(0.31,0.21,0.231),torso_rot,edging);
-  for side in [-1.,1.] {
-      let clasp=t_pt(0.,0.93,-0.249);
-      let seam=t_pt(0.225*side,1.123,-0.168);
-      self.rod(clasp,seam,0.017,edging);
-      self.add(GEM,t_pt(0.164*side,0.66,-0.21),vec3(0.033,0.069,0.024),torso_rot,edging);
-  }
-  self.add(GEM,t_pt(0.,0.953,-0.258),vec3(0.072,0.105,0.035),torso_rot,GOLD);
-  self.add(GEM,t_pt(0.,0.953,-0.28),vec3(0.042,0.068,0.026),torso_rot,0x47eaff);
-
-  // Smooth procedural 5-row flowing cape with inertia, wind wave, and vertical billow
-  let cape_anchor=t_pt(0.,1.12,0.19);
-  let billow=(-p.vel.y*0.055).clamp(-0.2,0.52)+anim.land_squash*0.75;
-  let base_flare=0.18+move_blend*(0.24+0.32*run_blend)+billow+anim.cape_lag.y*0.45;
-  let mut cape_pos=cape_anchor;
-  let mut cape_rows=[(cape_anchor,torso_rot,0.22);5];
-  let mut clasp_pos=cape_anchor+torso_rot*vec3(0.,-0.22,0.06);
-  let mut clasp_rot=torso_rot;
-  for seg in 0..5{
-   let u=seg as f32;
-   let wave=(t*(4.2+4.8*run_blend)-u*1.05+phase_id*0.9).sin()*(0.035+0.085*move_blend+0.05*anim.air_blend);
-   let sway_x=anim.cape_lag.x*(0.35+0.3*u)+(t*3.1-u*0.8).cos()*0.018*(1.+move_blend);
-   let pitch=-(base_flare*(0.55+0.14*u)+wave).clamp(-0.15,1.18);
-   let seg_rot=torso_rot*Quat::from_rotation_x(pitch)*Quat::from_rotation_z(sway_x);
-   cape_rows[seg]=(cape_pos,seg_rot,0.20+0.032*u);
-   if seg==1{clasp_pos=cape_pos+seg_rot*vec3(0.,-0.02,0.055);clasp_rot=seg_rot}
-   cape_pos+=seg_rot*vec3(0.,-0.165,0.);
-  }
-  self.cape(cape_rows,cloth);
-  self.add(GEM,clasp_pos,vec3(0.092,0.20,0.05),clasp_rot,if skin==2{0x47eaff}else{GOLD});
-
-  self.add(RING,t_pt(0.,1.224,0.),vec3(0.286,0.79,0.244),torso_rot,if skin==0{GOLD}else{cloth});
-  self.ball_tiny(t_pt(0.,1.18,-0.256),Vec3::splat(0.069),GOLD);
-
-  let head_rot=r*Quat::from_rotation_y(torso_twist*0.35)*Quat::from_rotation_x(p.pitch*0.63-fwd_lean*0.35);
-  let head=|x:f32,y:f32,z:f32|t_pt(0.,1.54,0.)+head_rot*vec3(x,y,z);
-  self.add(HELM,head(0.,-0.258,0.),vec3(0.346,0.598,0.334),head_rot,body);
-  self.add(BALL,head(0.,-0.042,-0.208),vec3(0.293,0.206,0.174),head_rot,[0x12142a,0xb76843,0x16102d,0xffe2bb][skin]);
-  for k in [-1.,1.]{
-   self.add(ORB_TINY,head(k*0.105,-0.04,-0.373),vec3(0.031,0.074,0.015),head_rot,[0x43eaff,0xffdb61,0x65ffdc,INK][skin]);
-   self.ball_tiny(head(k*0.106+0.008,-0.008,-0.385),Vec3::splat(0.012),SNOW);
-   if skin==1 {
-       self.add(ORB_LOD,head(k*0.232,0.003,-0.242),vec3(0.052,0.163,0.063),head_rot*Quat::from_rotation_z(-k*0.21),0x673923);
-   }
-   if skin==3{
-    // Sculpted rounded fox ears with cream inner ear
-    let ear_rot=head_rot*Quat::from_rotation_z(-k*0.36)*Quat::from_rotation_x(0.12);
-    self.add(EAR,head(0.21*k,0.14,0.02),vec3(0.28,0.42,0.26),ear_rot,body);
-    self.add(EAR,head(0.21*k,0.135,-0.015),vec3(0.13,0.23,0.12),ear_rot,SNOW);
-   }else if skin==1{
-    // Elfin ears under the hood
-    let ear_rot=head_rot*Quat::from_rotation_z(-k*0.85)*Quat::from_rotation_y(k*0.2);
-    self.add(EAR,head(0.29*k,-0.02,-0.04),vec3(0.12,0.22,0.12),ear_rot,0xd48e66);
-   }
-  }
-  if skin==0{
-   // Sun Knight visor brow, golden diadem, sun gem, and flowing crest plume
-   self.add(RING,head(0.,0.08,-0.02),vec3(0.358,0.42,0.366),head_rot*Quat::from_rotation_x(0.08),GOLD);
-   self.add(GEM,head(0.,0.12,-0.36),vec3(0.068,0.10,0.045),head_rot,0x43eaff);
-   for j in 0..6{
-    let u=j as f32*0.078;
-    let plume_wave=(t*(5.2+4.5*run_blend)-j as f32*0.95+p.id as f32).sin()*(0.012+0.032*move_blend+0.02*anim.air_blend);
-    let plume_dip=-anim.land_squash*0.25*(j as f32/5.)+(p.vel.y*-0.008).clamp(-0.04,0.06)*(j as f32/5.);
-    let plume_x=plume_wave+anim.cape_lag.x*0.18*(j as f32/5.);
-    let plume_z=u*(1.+0.35*move_blend);
-    let plume_y=0.355+u*(0.57-1.8*u)+plume_dip;
-    let sz=1.-j as f32*0.06;
-    self.add(ORB_LOD,head(plume_x,plume_y,plume_z),vec3(0.072*sz,0.128*sz,0.142*sz),head_rot*Quat::from_rotation_z(-plume_x*2.2),0xf32641)
-   }
-  }
-  if skin==1{
-   // Wildwood Ranger sculpted forest hood & golden feather
-   self.add(HOOD,head(0.,-0.11,0.06),vec3(0.45,0.58,0.47),head_rot*Quat::from_rotation_x(-0.08),0x0a6642);
-   self.add(EAR,head(0.24,0.22,0.05),vec3(0.075,0.26,0.075),head_rot*Quat::from_rotation_z(-0.45)*Quat::from_rotation_x(-0.2),0xf89e31);
-  }
-  if skin==2{
-   // Star Mage curled wizard hat with gold hatband and cyan star gem
-   let hat_tilt=Quat::from_rotation_z(-0.08+anim.cape_lag.x*0.25)*Quat::from_rotation_x(anim.land_squash*0.5-move_blend*0.08);
-   let hat_rot=head_rot*hat_tilt;
-   self.add(HAT,head(0.,0.095,0.),vec3(0.68,0.68,0.68),hat_rot,cloth);
-   self.add(RING,head(0.,0.18,0.),vec3(0.36,0.34,0.36),hat_rot,GOLD);
-   self.add(GEM,head(0.,0.22,-0.34),vec3(0.075,0.14,0.065),hat_rot,0x47eaff);
-  }
-  if skin==3{
-   // Fox Scout snout + nose + dynamic bushy tail with white tip
-   self.add(ORB_LOD,head(0.,-0.085,-0.33),vec3(0.095,0.072,0.11),head_rot,SNOW);
-   self.ball_tiny(head(0.,-0.092,-0.415),Vec3::splat(0.042),INK);
-   for j in 0..6{
-    let u=j as f32*0.12;
-    let tail_wave=(t*(3.6+4.*run_blend)-j as f32*0.85+p.id as f32).sin()*(0.11+0.08*move_blend);
-    let tail_x=tail_wave+anim.cape_lag.x*0.35*(j as f32/5.);
-    let tail_y=0.56+u*u*(1.-0.35*move_blend)-anim.land_squash*0.2;
-    let tail_z=0.25+u*(1.+0.4*move_blend);
-    self.ball_lod(t_pt(tail_x,tail_y,tail_z),Vec3::splat(0.137*(1.-j as f32*0.05)),if j>3{SNOW}else{body})
-   }
-  }
-  let tilt=if p.blocking{1.1}else{0.17+swing*1.25};
-  self.weapon(hand,torso_rot*Quat::from_rotation_z(if p.blocking{0.9}else{-0.15})*Quat::from_rotation_x(-tilt),p.weapon(),p.charge,0.87);
-  if !own&&p.flash>0.29{for k in 0..10{let f=k as f32;let d=(0.5-p.flash)*4.;self.ball_tiny(o(f.sin()*d,1.2+f.cos()*d,(f*2.).cos()*d),Vec3::splat(0.04),if p.crit{GOLD}else{SNOW})}}
- }
-
  pub fn showcase(&mut self,skin:usize,mode:usize,time:f32){
      let mut hero=Hero::new(0,String::new(),skin);
      hero.pos=Vec3::ZERO;
@@ -849,15 +669,15 @@ impl Graphics{
  let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:(68.+extra).to_radians(),z_far:150.,z_near:0.025,..Default::default()};
  if view==3{
      let ratio=screen_width()/screen_height().max(1.);
-     let arm=5.05*(1.7778/ratio).max(1.);
-     let offset=-0.32;
+     let arm=4.42*(1.7778/ratio).max(1.);
+     let offset=-0.29;
      cam.position=vec3(offset,1.36,arm);
-     cam.target=vec3(offset,1.02,0.);
+     cam.target=vec3(offset,0.91,0.);
      cam.fovy=41.0f32.to_radians();
  }else if view!=0{
  let back=if view==1{-1.}else{1.};
  let mut arm=f*back*4.75+Y*0.94+right*0.78;
- for j in [0,2]{if (eye[j]+arm[j]).abs()>10.05{arm*=((10.05*arm[j].signum()-eye[j])/arm[j]).clamp(0.15,1.)}}
+ if me.course.is_none(){for j in [0,2]{if (eye[j]+arm[j]).abs()>10.05{arm*=((10.05*arm[j].signum()-eye[j])/arm[j]).clamp(0.15,1.)}}}
  cam.position=eye+arm;cam.position.y=cam.position.y.max(0.32);
  cam.target=if view==1{eye+f*if me.weapon()==2{9.}else{3.}}else{eye-Y*0.38};
  }
@@ -920,11 +740,18 @@ impl Graphics{
   let my=1.1+((time*0.8+f*1.3).sin()*0.5+0.5)*2.4;
   self.ball_tiny(vec3(mx,my,mz),Vec3::splat(0.032),0xfff1c7);
  }
+ if let Some(i)=me.course{self.trail(i,time)}
  self.anims.retain(|id,_|w.p.iter().any(|p|p.id==*id));
  for p in &w.p{
+  if p.course.is_some()!=me.course.is_some(){continue}
   if p.id!=me.id&&if me.enemy==0{p.enemy!=0}else{p.id!=me.enemy}{continue}
   let mut anim=self.anims.remove(&p.id).unwrap_or_default();
-  anim.step(p,dt);
+  let mut local=p.clone();
+  local.pos.y-=p.floor_height();
+  anim.step(&local,dt);
+  if p.course.is_some(){
+     if local.pos.y>=0.{self.soft_shadow(vec3(p.pos.x,p.floor_height()+0.01,p.pos.z),0.35,0.29,0.3)}
+  }else{
   let shadow_scale=(1.-p.pos.y*0.14).clamp(0.45,1.);
   let shadow_alpha=(0.38-p.pos.y*0.08).clamp(0.12,0.38);
   let base=vec3(p.pos.x,0.013,p.pos.z);
@@ -933,6 +760,7 @@ impl Graphics{
       self.soft_shadow(base+vec3(0.55,0.,1.)*(p.pos.y+t*1.72),0.46*shadow_scale,0.49*shadow_scale,shadow_alpha*0.73);
   }
   self.soft_shadow(vec3(p.pos.x,0.012,p.pos.z),0.56*shadow_scale,0.44*shadow_scale,shadow_alpha);
+  }
   if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){self.hero(p,&anim,time,p.id==me.id)}
   self.anims.insert(p.id,anim);
   if let Some((o,_,item,_))=p.drop{self.weapon(o+Y*(0.25+0.07*(time*3.).sin()),Quat::from_rotation_y(time),item,0.,0.55)}
@@ -946,7 +774,7 @@ impl Graphics{
  // opponents no longer cut through the blade when the camera moves.
  let first=self.active_batches-1;
  let start=self.batches[first].vertices.len();
- let item=if me.enemy==0 {1}else{me.weapon()};
+ let item=if me.course.is_some(){0}else if me.enemy==0 {1}else{me.weapon()};
  let skin=me.skin.min(3);
  let cloth=[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin];
  let arm_col=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
@@ -964,10 +792,6 @@ impl Graphics{
  self.rod(elbow.lerp(anchor,0.70),wrist,0.083,GOLD);
  self.rod(wrist,anchor,0.059,INK);
  self.ball(anchor,Vec3::splat(0.073),if skin==0{SILVER}else{TAN});
- if me.blocking&&me.weapon()==1{
-  let s_pos=eye-right*0.38+f*0.62-up*0.19;
-  self.shield(s_pos,turn*Quat::from_rotation_y(PI-0.32)*Quat::from_rotation_x(0.1),cloth,0.60);
- }
  for (index,batch) in self.batches[first..self.active_batches].iter_mut().enumerate(){
      let skip=if index==0{start}else{0};
      for v in &mut batch.vertices[skip..] {
@@ -977,6 +801,7 @@ impl Graphics{
          v.position=eye+(delta+right*horizontal*(fit-1.))*0.21;
      }
  }
+ if item==3{self.line_to_float(anchor+r*vec3(0.,0.54,-0.0594),me);}
  }
  for m in &self.batches[..self.active_batches]{draw_mesh(m)}
  if self.bench_on{

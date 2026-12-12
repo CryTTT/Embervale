@@ -69,7 +69,11 @@ impl Ui{
  pub fn icon(&self,kind:usize,x:f32,y:f32,z:f32){
  let pt=|a:f32,b:f32|vec2(self.x+(x+a*z)*self.s,self.y+(y+b*z)*self.s);
  let stroke=|a:Vec2,b:Vec2,w:f32,col:u32|draw_line(a.x,a.y,b.x,b.y,w*z*self.s,c(col));
- if kind==1{
+ if kind==3{
+     stroke(pt(-0.33,0.38),pt(0.13,-0.38),0.095,0x99623e);
+     stroke(pt(0.13,-0.38),pt(0.29,0.16),0.022,CREAM);
+     let dot=pt(0.29,0.16);draw_circle(dot.x,dot.y,0.09*z*self.s,c(0xf34736));
+ }else if kind==1{
  for j in 0..18{let f=j as f32/18.;let g=f+1./18.;
  let loc=|a:f32|pt(-0.36+a*0.72+0.19*(a*3.14).sin(),-0.36+a*0.72-0.19*(a*3.14).sin());
  stroke(loc(f),loc(g),0.096,0x8b4e21);stroke(loc(f),loc(g),0.048,GOLD)}
@@ -130,11 +134,12 @@ impl Ui{
      }
      self.icon(k,94.,y+34.,47.);
      self.text(MODES[k],133.,y+22.,25.,if on{GOLD}else{CREAM},false);
-     self.text(["Sword and bow","Bows only","Swords only"][k],134.,y+48.,16.,0xc6dfda,false);
+     self.text(["Sword, bow and rod","Bows only","Swords only"][k],134.,y+48.,16.,0xc6dfda,false);
      if hot&&is_mouse_button_pressed(MouseButton::Left){*mode=k}
  }
  if action("Practice vs Bot",56.,459.,304.,55.,true){event=1}
- if action("Explore Lobby",56.,526.,304.,49.,false){event=2}
+ if action("Explore Lobby",56.,526.,158.,49.,false){event=2}
+ if action("Sky Trail",224.,526.,136.,49.,false){event=11}
  if action("Host Server",841.,34.,156.,46.,false){event=3}
  if action("Join Server",1008.,34.,156.,46.,false){event=4}
  if action("F11",1175.,34.,62.,46.,false){event=5}

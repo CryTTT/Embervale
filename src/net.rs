@@ -78,6 +78,14 @@ pub fn check(){
  let (port,stop)=host(0).unwrap();let a=connect(format!("127.0.0.1:{port}"),"Rowan".into(),0);let b=connect(format!("127.0.0.1:{port}"),"Fox".into(),3);
  let recv=|l:&Link|l.rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
  let (x,_)=recv(&a);let (y,_)=recv(&b);
+ a.tx.send(Cmd::Queue(0)).unwrap();
+ a.tx.send(Cmd::Course).unwrap();
+ let mut on_trail=false;
+ for _ in 0..40 {
+     let (_,w)=recv(&b);
+     if w.get(x).is_some_and(|p|p.course==Some(0)&&p.queue){on_trail=true;break}
+ }
+ assert!(on_trail,"second player should see queued runner");
  a.tx.send(Cmd::Talk("Hello".into())).unwrap();a.tx.send(Cmd::Duel(y,2)).unwrap();
  let mut ok=false;
  for _ in 0..20{let (_,w)=recv(&b);if w.get(y).unwrap().invite==x&&!w.chat.is_empty(){ok=true;break}}
@@ -85,7 +93,7 @@ pub fn check(){
  let mut won=false;
  for n in 0..1200{
  let (_,w)=recv(&a);let me=w.get(x).unwrap();
- if me.enemy!=0{let q=w.get(y).unwrap();let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.elapsed,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
+ if me.enemy!=0{assert!(me.course.is_none());let q=w.get(y).unwrap();let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.elapsed,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
  b.tx.send(Cmd::Controls(Input::default())).unwrap();
  if me.result==1{won=true;break}
  }
@@ -111,5 +119,5 @@ pub fn check(){
          && a.result==0 && b.result==0 && a.mode==2 && b.mode==2);
  }
  let _=stop.send(());
- std::fs::write("network-test.txt","Two TCP clients connected. Chat, challenge, accept, movement, sword hits, victory and mutual rematch passed.").unwrap();
+ std::fs::write("network-test.txt","Two TCP clients connected. Queued parkour, chat, challenge, accept, movement, sword hits, victory and mutual rematch passed.").unwrap();
 }

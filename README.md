@@ -27,9 +27,17 @@ After a match, press **R** to replay against the bot or request a rematch with y
 | Chat and player list | T or Enter, Tab |
 | Fullscreen, sound, menu | F11, B, Esc |
 
+## Sky Trail
+
+Choose **Sky Trail** for a solo run, or press **G** in the online plaza. Press **R** to queue before or during a run. A match takes you straight into the arena. The trail has 120 jumps over three ascending circuits. Follow the arrows to the highlighted platform. The golden gates save your progress every ten jumps. Use Ctrl + W to sprint and Space to jump. Release W to shorten a jump.
+
+Falling returns you to the last gate. Press **C** to return manually or restart after finishing. **G** exits to the plaza. Leaving the trail or joining a match clears the run.
+
 ## Duel practice
 
 The bot waits for movement, a jump, an attack or a guard input. Looking around is safe. Each of the ten hearts represents 10 HP. A normal sword hit costs 6 HP, a falling critical costs 9, and a fully charged arrow costs 10. Both players recover 5 HP per four seconds without taking damage. The recovery clock restarts on damage.
+
+In Classic Duel, use **1** for the sword, **2** for the bow and **3** for the fishing rod. Right-click with the rod to cast or reel in. A successful cast briefly pushes an unguarded opponent without dealing damage. Switching slots retracts the line. Block with the sword itself.
 
 Aim at the opponent with the crosshair. Each left click attempts a strike. A successful sprint hit spends the sprint bonus. Hold Ctrl and briefly release and press W again, tap S, or briefly block and release to set up the next sprint hit. Holding guard reduces damage and prevents repeated strikes. Time a falling hit for a critical. A half-second damage window prevents repeated equal hits. A stronger hit during that window deals the difference.
 
@@ -44,7 +52,7 @@ Use a Windows Rust toolchain with the appropriate system linker and Windows libr
     .\target\release\embervale.exe --smoke
     .\target\release\embervale.exe --network-test
 
-The smoke test checks movement, sprinting, jumping, swinging and blocking, and captures all four animated character previews, camera, sky and fullscreen frames in the current directory. The network test runs a server and two clients on loopback and checks chat, a direct challenge, movement, hits, both results and a mutually accepted rematch.
+The smoke test checks movement, sprinting, jumping, swinging and blocking, and captures all four animated character previews, camera, sky and fullscreen frames in the current directory. It also captures the lobby, rod cast and Sky Trail. The network test runs a server and two clients on loopback and checks queueing on the course, chat, a direct challenge, movement, hits, both results and a mutually accepted rematch.
 
 To regenerate models with Sculta on PATH, run .\Build-Models.ps1 and rebuild.
 
