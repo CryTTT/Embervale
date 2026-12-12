@@ -825,15 +825,23 @@ impl Graphics{
  let skin=me.skin.min(3);
  let cloth=[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin];
  let arm_col=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
- let swing=(me.attack/0.22*PI).sin();let tilt=if me.blocking{1.12}else{0.21+swing*1.23};
- let anchor=eye+right*(0.425-swing*0.34+0.028*sway)+f*(0.61+me.charge*0.18)-up*(0.285-0.08*swing+0.028*sway.abs()+0.004*(time*2.7).sin());
+ let phase=1.-(me.attack/0.22).clamp(0.,1.);
+ let swing=(phase*PI).sin();
+ let tilt=if me.blocking{0.62}else{0.24+swing*0.76};
+ let anchor=eye+right*(0.425-swing*0.205+0.028*sway)+f*(0.61+me.charge*0.18+swing*0.12)-up*(0.286-0.035*swing+0.028*sway.abs()+0.004*(time*2.7).sin());
  let turn=Quat::from_rotation_y(-me.yaw)*Quat::from_rotation_x(me.pitch);
- let r=turn*Quat::from_rotation_z(if me.blocking{1.05}else{0.25})*Quat::from_rotation_x(-tilt);
+ let r=turn*Quat::from_rotation_z(if me.blocking{1.12}else{0.21+swing*0.97})*Quat::from_rotation_x(-tilt);
  self.weapon(anchor,r,me.weapon(),me.charge,0.54);
- self.rod(eye+right*0.26-up*0.36+f*0.14,anchor,0.086,arm_col);self.ball(anchor,Vec3::splat(0.081),if skin==0{SILVER}else{TAN});
+ let elbow=eye+right*0.39-up*0.40+f*0.21;
+ let wrist=elbow.lerp(anchor,0.78);
+ self.rod(elbow,wrist,0.078,cloth);
+ self.rod(elbow.lerp(anchor,0.54),wrist,0.081,arm_col);
+ self.rod(elbow.lerp(anchor,0.70),wrist,0.083,GOLD);
+ self.rod(wrist,anchor,0.059,INK);
+ self.ball(anchor,Vec3::splat(0.073),if skin==0{SILVER}else{TAN});
  if me.blocking&&me.weapon()==1{
-  let s_pos=eye-right*0.32+f*0.56-up*0.14;
-  self.shield(s_pos,turn*Quat::from_rotation_y(0.28)*Quat::from_rotation_x(-0.1),cloth,0.68);
+  let s_pos=eye-right*0.38+f*0.62-up*0.19;
+  self.shield(s_pos,turn*Quat::from_rotation_y(PI-0.32)*Quat::from_rotation_x(0.1),cloth,0.60);
  }
  }
  for m in &self.batches[..self.active_batches]{draw_mesh(m)}

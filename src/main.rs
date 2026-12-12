@@ -13,12 +13,12 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
 struct Client{
  ui:Ui,gfx:Graphics,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
- controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,last_w:f64,double:bool,fov:f32,smoke:bool,smoke_frame:u32,silent:bool,just_chat:bool,server_ip:String
+ controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,last_w:f64,double:bool,fov:f32,smoke:bool,smoke_frame:u32,sensitivity:f32,local_swing:f32,silent:bool,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui.sky.clone(),ui::image(include_bytes!("../assets/arena.png")));
- Self{ui,gfx,actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,last_w:-1.,double:false,fov:0.,smoke:false,smoke_frame:0,silent:false,just_chat:false,server_ip:String::new()}
+ Self{ui,gfx,actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,last_w:-1.,double:false,fov:0.,smoke:false,smoke_frame:0,sensitivity:1.,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
@@ -69,7 +69,7 @@ fn input(mut state:NonSendMut<Client>){
  let restart=me.result==0 && s.visible.get(s.id).is_some_and(|p|p.result!=0);
  if me.enemy!=s.prev_enemy || restart{
  s.controls=Input{yaw:me.yaw,pitch:me.pitch,..Default::default()};s.prev_enemy=me.enemy;s.panel=Panel::None;
- s.mode=if me.enemy!=0{me.mode}else{s.mode};s.wait=2;s.last_w=-1.;s.double=false;
+ s.mode=if me.enemy!=0{me.mode}else{s.mode};s.wait=2;s.last_w=-1.;s.double=false;s.local_swing=0.;
  }
  if me.result!=0{s.panel=Panel::None}
  if is_key_pressed(K::Escape)&&me.result==0{
@@ -86,6 +86,10 @@ fn input(mut state:NonSendMut<Client>){
  }
  else if me.enemy==0&&is_key_pressed(K::R){s.queue()}
  else if me.enemy==0&&is_key_pressed(K::M)&&!me.queue{s.mode=(s.mode+1)%3}
+ if is_key_pressed(K::Minus)||is_key_pressed(K::Equal){
+     s.sensitivity=(s.sensitivity+if is_key_pressed(K::Equal){0.1}else{-0.1}).clamp(0.2,3.);
+     s.tell(&format!("Mouse sensitivity   {:.0}%",s.sensitivity*100.));
+ }
  if is_key_pressed(K::F5)||is_key_pressed(K::V){s.view=(s.view+1)%3;s.tell(["First person","Third person","Front view"][s.view as usize])}
  }else if s.panel==Panel::Inventory&&is_key_pressed(K::E){s.panel=Panel::None}
  s.capture();
@@ -103,8 +107,8 @@ fn input(mut state:NonSendMut<Client>){
  if s.grab{
  let d=if s.wait>0{s.wait-=1;Vec2::ZERO}else{mouse_delta_position()};
  let axis=|a,b|is_key_down(a) as i32 as f32-is_key_down(b) as i32 as f32;
- c.yaw+=(-d.x*screen_width()*0.00122).clamp(-0.62,0.62)+axis(K::Right,K::Left)*s.dt*2.5;
- c.pitch=(c.pitch+(d.y*screen_height()*0.00122).clamp(-0.5,0.5)+axis(K::Up,K::Down)*s.dt*1.92).clamp(-1.36,1.36);
+ c.yaw+=(-d.x*screen_width()*0.00122*s.sensitivity).clamp(-0.62,0.62)+axis(K::Right,K::Left)*s.dt*2.5;
+ c.pitch=(c.pitch+(d.y*screen_height()*0.00122*s.sensitivity).clamp(-0.5,0.5)+axis(K::Up,K::Down)*s.dt*1.92).clamp(-1.36,1.36);
  c.z=axis(K::W,K::S);c.x=axis(K::D,K::A);
  if is_key_pressed(K::W){s.double=get_time()-s.last_w<0.35;s.last_w=get_time()}
  if !is_key_down(K::W){s.double=false}
@@ -117,6 +121,12 @@ fn input(mut state:NonSendMut<Client>){
 }
 fn simulation(mut state:NonSendMut<Client>){
  let s=&mut *state;if s.actual.get(s.id).is_none(){return}
+ s.local_swing=(s.local_swing-s.dt).max(0.);
+ if let Some(me)=s.actual.get(s.id) {
+     if s.controls.attack && s.local_swing<=0.11 && !me.blocking && me.charge==0. {
+         s.local_swing=0.22
+     }
+ }
  let edge=[K::W,K::S,K::A,K::D,K::LeftControl,K::LeftShift,K::Space].into_iter()
      .any(|k|is_key_pressed(k)||is_key_released(k))
      ||is_mouse_button_pressed(MouseButton::Right)||is_mouse_button_released(MouseButton::Right);
@@ -160,9 +170,18 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
  if p.enemy==a.enemy&&p.result==a.draw.result&&p.pos.distance(a.draw.pos)<3.{
  let old=&a.draw;
  if s.net.is_some(){
- let prediction=if me{let input=s.controls;(forward(input.yaw)*input.z+forward(input.yaw+1.5708)*input.x).clamp_length_max(1.)*p.vel.xz().length()}else{p.vel};
+ // Predict one render interval with the same acceleration and air control as the host.
+ // Keep combat, damage and the final position authoritative on the server.
+ let prediction=if me && p.result==0 {
+     let mut predicted=old.clone();
+     predicted.input=s.controls;
+     predicted.walk(dt);
+     next.vel=predicted.vel.lerp(p.vel,1.-(-dt*12.).exp());
+     next.attack=s.local_swing;
+     predicted.pos
+ }else{old.pos+(p.vel+p.kb)*dt};
  let smooth=1.-(-dt*if me{24.}else{18.}).exp();
- next.pos=(old.pos+prediction*dt).lerp(p.pos,smooth);
+ next.pos=prediction.lerp(p.pos,smooth);
  next.gait=old.gait+(p.gait-old.gait)*(1.-(-dt*18.).exp());
  next.low=old.low+(p.low-old.low)*smooth;
  let diff=p.yaw-old.yaw;
@@ -193,8 +212,8 @@ fn render(mut state:NonSendMut<Client>){
  s.ui.fade();
  if before==Panel::Help{
  let u=&s.ui;u.frame(360.,39.,560.,638.,NIGHT,GOLD);u.label("Controls",640.,83.,46.,GOLD);
- let rows=[("Move and aim","WASD and mouse"),("Sprint / sneak","Ctrl or double W / Shift"),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players","F / P"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
- for (i,(a,b)) in rows.iter().enumerate(){let y=135.+i as f32*38.;u.text(a,400.,y,18.,CREAM,false);u.text(b,628.,y,18.,0xb8dbff,false)}
+ let rows=[("Move and aim","WASD and mouse"),("Mouse sensitivity","- / +"),("Sprint / sneak","Ctrl or double W / Shift"),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players","F / P"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
+ for (i,(a,b)) in rows.iter().enumerate(){let y=133.+i as f32*36.;u.text(a,400.,y,18.,CREAM,false);u.text(b,628.,y,18.,0xb8dbff,false)}
  if u.button("Back",530.,600.,220.,49.,true){s.home()}
  }else if before==Panel::Wait{s.ui.label("Joining server...",640.,340.,50.,GOLD);s.ui.label("Esc to cancel",640.,401.,25.,CREAM)}
  else{
@@ -261,7 +280,7 @@ fn render(mut state:NonSendMut<Client>){
  if s.view!=2{for (width,col) in [(4.,BLACK),(2.,WHITE)]{
  draw_line(w*0.5-9.,h*0.5,w*0.5+9.,h*0.5,width,col);draw_line(w*0.5,h*0.5-9.,w*0.5,h*0.5+9.,width,col)
  }}
- if s.until>now{u.label(&s.toast,640.,157.,29.,GOLD)}
+ if s.until>now{u.frame(462.,121.,356.,43.,NIGHT,BLUE);u.label(&s.toast,640.,143.,22.,GOLD)}
  if me.result!=0{
  let rival=s.actual.get(me.enemy).filter(|p|p.enemy==s.id && p.result!=0);
  u.fade();u.frame(410.,163.,460.,394.,NIGHT,GOLD);
@@ -298,7 +317,8 @@ fn render(mut state:NonSendMut<Client>){
  u.frame(45.,566.,822.,42.,BLUE,0x7588a1);u.text(&format!("{}_",s.buf),56.,586.,15.,GOLD,false);
  if !s.just_chat&&is_key_pressed(K::Enter){if !s.buf.trim().is_empty(){s.cmd(Cmd::Talk(s.buf.clone()))}s.panel=Panel::None}
  }else if s.panel==Panel::Pause{
- u.fade();u.frame(410.,161.,460.,398.,NIGHT,GOLD);u.label("Game menu",640.,213.,48.,GOLD);
+ u.fade();u.frame(410.,130.,460.,456.,NIGHT,GOLD);u.label("Game menu",640.,178.,48.,GOLD);
+ u.label("F5 or V   Camera     /     - or +   Sensitivity",640.,226.,17.,CREAM);
  if u.button("Resume",446.,266.,388.,50.,true){s.panel=Panel::None}
  else if u.button("Toggle fullscreen",446.,332.,388.,49.,false){s.fullscreen()}
  else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,398.,388.,49.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
