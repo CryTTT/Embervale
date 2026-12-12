@@ -13,6 +13,28 @@ impl Ui{
  }
  pub fn resize(&mut self){self.s=(screen_width()/1280.).min(screen_height()/720.);self.x=(screen_width()-self.s*1280.)*0.5;self.y=(screen_height()-self.s*720.)*0.5}
  pub fn rect(&self,x:f32,y:f32,w:f32,h:f32,tone:u32){draw_rectangle(self.x+x*self.s,self.y+y*self.s,w*self.s,h*self.s,c(tone))}
+ // Ten hand-drawn hearts. Fill each from the left in one-HP increments.
+ pub fn hearts(&self,x:f32,y:f32,hp:i32,flash:f32){
+     let rows=[(2,5),(1,6),(0,7),(0,7),(0,7),(1,7),(2,7),(3,7),(4,7),(5,7),(6,7)];
+     for index in 0..10 {
+         let left=x+index as f32*30.;
+         let filled=((hp-index*10).clamp(0,10) as f32*2.8).round();
+         for (row,(a,b)) in rows.iter().enumerate(){
+             let top=y+row as f32*2.;
+             for (lo,hi) in [(*a,*b),(14-b,14-a)] {
+                 let offset=lo as f32*2.;
+                 let width=(hi-lo) as f32*2.;
+                 self.rect(left+offset,top,width,2.,0x492438);
+                 let active=(filled-offset).clamp(0.,width);
+                 if active>0. {
+                     let tone=if flash>0.36{0xffb3ad}else if row<5{0xff5265}else{0xe72e51};
+                     self.rect(left+offset,top,active,2.,tone);
+                 }
+             }
+         }
+         if filled>=8. {self.rect(left+4.,y+4.,4.,4.,0xffc5ab)}
+     }
+ }
  pub fn fade(&self){draw_rectangle(0.,0.,screen_width(),screen_height(),Color::new(0.008,0.023,0.084,0.64))}
  pub fn frame(&self,x:f32,y:f32,w:f32,h:f32,base:u32,rim:u32){
  self.rect(x-3.,y+1.,w+6.,h+5.,0x070b15);self.rect(x-2.,y-2.,w+4.,h+4.,0x090d1a);

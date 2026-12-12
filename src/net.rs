@@ -83,7 +83,7 @@ pub fn check(){
  for _ in 0..20{let (_,w)=recv(&b);if w.get(y).unwrap().invite==x&&!w.chat.is_empty(){ok=true;break}}
  assert!(ok);b.tx.send(Cmd::Accept).unwrap();
  let mut won=false;
- for n in 0..520{
+ for n in 0..1200{
  let (_,w)=recv(&a);let me=w.get(x).unwrap();
  if me.enemy!=0{let q=w.get(y).unwrap();let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.elapsed,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
  b.tx.send(Cmd::Controls(Input::default())).unwrap();
@@ -91,7 +91,7 @@ pub fn check(){
  }
  assert!(won);
  let mut lost=false;
- for _ in 0..550 {
+ for _ in 0..1250 {
     let (_,w)=recv(&b);
     if w.get(y).unwrap().result == -1 { lost=true; break; }
  }

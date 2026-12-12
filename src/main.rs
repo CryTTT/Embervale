@@ -260,8 +260,8 @@ fn render(mut state:NonSendMut<Client>){
  for (j,p) in [Some(&me),s.visible.get(me.enemy)].iter().enumerate(){
  if let Some(p)=p{
  let x=if j==0{218.}else{728.};u.frame(x,27.,334.,71.,NIGHT,GOLD);
- u.text(&p.name,x+17.,52.,29.,CREAM,false);u.label(&p.hp.to_string(),x+298.,52.,27.,CREAM);
- u.rect(x+16.,75.,302.,12.,0x422237);u.rect(x+16.,75.,302.*p.hp as f32/100.,12.,if j==0{0x6ce6a4}else{0xff584f});
+ u.text(&p.name,x+17.,45.,25.,CREAM,false);u.label(&p.hp.to_string(),x+298.,45.,24.,CREAM);
+ u.hearts(x+18.,62.,p.hp,p.flash);
  }}
  u.frame(564.,27.,152.,71.,NIGHT,GOLD);
  u.label(MODES[me.mode],640.,49.,18.,CREAM);
@@ -274,7 +274,8 @@ fn render(mut state:NonSendMut<Client>){
  if me.gear[i]!=0{u.icon(if me.gear[i]==1{2}else{1},x+30.,662.,44.)}
  }
  if me.charge>0.{u.rect(577.,392.,126.,9.,NIGHT);u.rect(580.,394.,me.charge*120.,5.,GOLD)}
- u.rect(437.,591.,406.,30.,NIGHT);u.label(if me.blocking{"Blocking"}else if me.weapon()==1{"Left click to strike    /    Right click to block"}else if me.weapon()==2{"Hold right click to draw    /    Release to fire"}else{"Empty hand"},640.,607.,21.,CREAM);
+ let waiting=s.visible.get(me.enemy).is_some_and(|p|p.waiting);
+ u.rect(437.,591.,406.,30.,NIGHT);u.label(if waiting{"Move or attack to start practice"}else if me.blocking{"Blocking"}else if me.weapon()==1{"Left click to strike    /    Right click to block"}else if me.weapon()==2{"Hold right click to draw    /    Release to fire"}else{"Empty hand"},640.,607.,21.,CREAM);
  }
  if me.flash>0.26{draw_rectangle_lines(0.,0.,w,h,23.,Color::new(1.,0.14,0.08,0.62))}
  if s.view!=2{for (width,col) in [(4.,BLACK),(2.,WHITE)]{
