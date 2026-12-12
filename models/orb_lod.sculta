@@ -1,0 +1,1 @@
+orb_lod = sphere(1, segs=10, rings=6)

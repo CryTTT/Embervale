@@ -1,0 +1,1 @@
+orb_tiny = sphere(1, segs=6, rings=4)
