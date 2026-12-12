@@ -40,7 +40,9 @@ impl Graphics{
  for i in 0..96{
  let a=i as f32/96.;let b=(i+1) as f32/96.;let x=forward(a*TAU)*72.;let z=forward(b*TAU)*72.;
  let u=|v:f32|((v*4.+0.62).rem_euclid(2.)-1.).abs();
- quad(&mut sky,[x-Y*41.,z-Y*41.,z+Y*35.,x+Y*35.],[vec2(u(a),0.84),vec2(u(b),0.84),vec2(u(b),0.),vec2(u(a),0.)],WHITE)
+ quad(&mut sky,[x-Y*51.,z-Y*51.,z+Y*53.,x+Y*53.],[vec2(u(a),0.84),vec2(u(b),0.84),vec2(u(b),0.),vec2(u(a),0.)],WHITE);
+ quad(&mut sky,[x+Y*53.,z+Y*53.,z+Y*100.,x+Y*100.],[vec2(u(a),0.),vec2(u(b),0.),vec2(u(b),0.001),vec2(u(a),0.001)],WHITE);
+ for v in sky.vertices.iter_mut().rev().take(2){v.color[3]=0}
  }
  let mut floor=blank();floor.texture=Some(ground);
  quad(&mut floor,[vec3(-13.,0.,-13.),vec3(13.,0.,-13.),vec3(13.,0.,13.),vec3(-13.,0.,13.)],[Vec2::ZERO,Vec2::X,Vec2::ONE,Vec2::Y],WHITE);
@@ -181,7 +183,7 @@ impl Graphics{
  let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:(68.+extra).to_radians(),z_far:150.,z_near:0.025,..Default::default()};
  if view!=0{
  let back=if view==1{-1.}else{1.};
- let mut arm=f*back*4.5+Y*1.0+right*0.78;
+ let mut arm=f*back*4.75+Y*0.94+right*0.78;
  for j in [0,2]{if (eye[j]+arm[j]).abs()>10.05{arm*=((10.05*arm[j].signum()-eye[j])/arm[j]).clamp(0.15,1.)}}
  cam.position=eye+arm;cam.position.y=cam.position.y.max(0.32);
  cam.target=if view==1{eye+f*if me.weapon()==2{9.}else{3.}}else{eye-Y*0.38};
@@ -200,7 +202,7 @@ impl Graphics{
  if p.id!=me.id&&if me.enemy==0{p.enemy!=0}else{p.id!=me.enemy}{continue}
  let shadow=vec3(p.pos.x,0.012,p.pos.z);
  self.add(BALL,shadow,vec3(0.48,0.008,0.35),I,0x8f6747);
- if p.id!=me.id||view!=0{self.hero(p,time,p.id==me.id)}
+ if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){self.hero(p,time,p.id==me.id)}
  if let Some((o,_,item,_))=p.drop{self.weapon(o+Y*(0.25+0.07*(time*3.).sin()),Quat::from_rotation_y(time),item,0.,0.55)}
  }
  for b in &w.arrows{if b.owner==me.id||b.target==me.id{
@@ -209,14 +211,13 @@ impl Graphics{
  }}
  if view==0&&me.enemy!=0{
  let swing=(me.attack/0.22*PI).sin();let tilt=if me.blocking{1.12}else{0.21+swing*1.23};
- let anchor=eye+right*(0.37-swing*0.31)+f*(0.61+me.charge*0.18)-up*(0.315-0.08*swing+0.012*sway);
+ let anchor=eye+right*(0.445-swing*0.34)+f*(0.61+me.charge*0.18)-up*(0.293-0.08*swing+0.012*sway);
  let turn=Quat::from_rotation_y(-me.yaw)*Quat::from_rotation_x(me.pitch);
  let r=turn*Quat::from_rotation_z(if me.blocking{1.05}else{0.25})*Quat::from_rotation_x(-tilt);
- self.weapon(anchor,r,me.weapon(),me.charge,0.635);
+ self.weapon(anchor,r,me.weapon(),me.charge,0.54);
  self.rod(eye+right*0.26-up*0.36+f*0.14,anchor,0.086,SILVER);self.ball(anchor,Vec3::splat(0.081),TAN);
  }
  for m in &self.batches{draw_mesh(m)}
  set_default_camera();cam
  }
 }
-

@@ -1,5 +1,5 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
-mod game;mod net;mod graphics;mod ui;
+mod audio;mod game;mod net;mod graphics;mod ui;
 use macroquad::prelude::*;
 use macroquad::camera::Camera;
 use bevy::prelude::{App,Plugin,Update,IntoSystemConfigs,NonSendMut,Commands,Entity,Component,Query};
@@ -13,12 +13,12 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
 struct Client{
  ui:Ui,gfx:Graphics,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
- controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,last_w:f64,double:bool,fov:f32,smoke:bool
+ controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,last_w:f64,double:bool,fov:f32,smoke:bool,silent:bool,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui.sky.clone(),ui::image(include_bytes!("../assets/arena.png")));
- Self{ui,gfx,actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:1,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,last_w:-1.,double:false,fov:0.,smoke:false}
+ Self{ui,gfx,actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:1,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,last_w:-1.,double:false,fov:0.,smoke:false,silent:false,just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
@@ -29,12 +29,16 @@ impl Client{
  fn solo(&mut self,duel:bool){self.home();self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Bot(self.mode))}}
  fn online(&mut self,host:bool){
  self.home();
- if host{match net::host(net::PORT){Ok((_,tx))=>self.host=Some(tx),Err(_)=>{self.error="Port 39815 is already in use".into();return}}}
+ if host{
+ self.server_ip=std::net::UdpSocket::bind("0.0.0.0:0").ok().and_then(|sock|{
+ sock.connect("192.0.2.1:9").ok()?;Some(sock.local_addr().ok()?.ip().to_string())
+ }).unwrap_or_else(||"localhost".into());
+ match net::host(net::PORT){Ok((_,tx))=>self.host=Some(tx),Err(_)=>{self.error="Port 39815 is already in use".into();return}}}
  self.net=Some(net::connect(if host{"127.0.0.1".to_string()}else{self.addr.clone()},self.name.clone(),self.skin));self.panel=Panel::Wait;
  }
  fn fullscreen(&mut self){self.full=!self.full;set_fullscreen(self.full)}
  fn capture(&mut self){
- let turn=self.panel==Panel::None&&self.actual.get(self.id).is_some_and(|p|p.result==0&&p.invite==0);
+ let turn=!self.smoke&&self.panel==Panel::None&&self.actual.get(self.id).is_some_and(|p|p.result==0&&p.invite==0);
  if self.grab!=turn{self.grab=turn;set_cursor_grab(turn);show_mouse(!turn);self.wait=2;}
  }
  fn text_entry(&mut self,limit:usize){
@@ -52,6 +56,8 @@ impl Client{
 fn input(mut state:NonSendMut<Client>){
  let s=&mut *state;
  s.dt=get_frame_time().clamp(0.0001,0.06);s.ui.resize();
+ s.just_chat=false;
+ if is_key_pressed(K::B)&&matches!(s.panel,Panel::None|Panel::Home){s.silent=!s.silent;if !s.silent{audio::cue(0)}s.tell(if s.silent{"Sound off"}else{"Sound on"})}
  if is_key_pressed(K::F11){s.fullscreen()}
  if let Some(l)=&s.net{
  let mut err=None;
@@ -70,7 +76,7 @@ fn input(mut state:NonSendMut<Client>){
  else if s.panel==Panel::None{s.panel=Panel::Pause}else{s.panel=Panel::None}
  }
  if s.panel==Panel::None&&me.invite==0&&me.result==0{
- if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat}
+ if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
  else if is_key_pressed(K::E){s.panel=Panel::Inventory}
  else if me.enemy==0&&is_key_pressed(K::P){s.panel=Panel::Players}
  else if me.enemy==0&&is_key_pressed(K::F){
@@ -109,6 +115,16 @@ fn simulation(mut state:NonSendMut<Client>){
  }
  if s.net.is_none()&&s.panel!=Panel::Pause{
  s.acc+=s.dt;while s.acc>=STEP{s.actual.update(STEP);s.acc-=STEP}
+ }
+ if !s.silent&&!s.smoke{
+ if let (Some(a),Some(b))=(s.actual.get(s.id),s.visible.get(s.id)){
+ let enemy_hit=s.actual.get(a.enemy).zip(s.visible.get(a.enemy)).is_some_and(|(new,old)|new.flash>old.flash);
+ if a.result!=0&&b.result==0{audio::cue(if a.result==1{5}else{6})}
+ else if enemy_hit||a.flash>b.flash{audio::cue(2)}
+ else if a.attack>b.attack{audio::cue(1)}
+ else if b.charge>0.16&&a.charge==0.{audio::cue(3)}
+ else if a.vel.y>7.&&b.vel.y<=0.{audio::cue(4)}
+ }
  }
  let run=s.actual.get(s.id).is_some_and(|p|p.running);
  s.fov+=((if run{6.}else{0.})-s.fov)*(1.-(-10.*s.dt).exp());
@@ -152,6 +168,7 @@ fn render(mut state:NonSendMut<Client>){
  if s.actual.get(s.id).is_none(){
  let before=s.panel;
  let event=s.ui.menu(&s.name,s.skin,&mut s.mode,before==Panel::Home);
+ if event!=0&&!s.silent{audio::cue(0)}
  match event{
  1=>s.solo(true),2=>s.solo(false),3=>s.online(true),4=>{s.panel=Panel::Connect;s.buf.clear();clear_input_queue()},
  5=>s.fullscreen(),6=>s.skin=(s.skin+3)%4,7=>{s.panel=Panel::Name;s.buf.clear();clear_input_queue()},8=>s.skin=(s.skin+1)%4,
@@ -200,7 +217,7 @@ fn render(mut state:NonSendMut<Client>){
  if lobby{
  u.frame(28.,28.,328.,86.,NIGHT,GOLD);
  u.text("Embervale Plaza",48.,55.,34.,GOLD,false);
- let line=if s.net.is_none(){"Solo exploration".to_string()}else if s.host.is_some(){format!("Hosting on 39815   /   {} online",s.actual.p.len())}else{format!("{} online",s.actual.p.len())};
+ let line=if s.net.is_none(){"Solo exploration".to_string()}else if s.host.is_some(){format!("{}:39815    /    {} online",s.server_ip,s.actual.p.len())}else{format!("{} online",s.actual.p.len())};
  u.text(&line,48.,90.,17.,CREAM,false);
  u.frame(866.,28.,385.,86.,NIGHT,0x687e9b);
  u.label(if me.queue{"Searching for a rival..."}else{MODES[s.mode]},1058.,55.,32.,GOLD);
@@ -216,7 +233,7 @@ fn render(mut state:NonSendMut<Client>){
  }}
  let secs=me.timer.ceil().min(90.) as i32;u.frame(568.,24.,144.,82.,NIGHT,GOLD);u.label(&format!("{}:{:02}",secs/60,secs%60),640.,52.,37.,GOLD);
  u.label(MODES[me.mode],640.,84.,17.,CREAM);
- if me.timer>90.{u.label(&((me.timer-90.).ceil() as i32).to_string(),640.,241.,86.,GOLD)}
+ if me.timer>90.{u.label(&((me.timer-90.).ceil() as i32).to_string(),640.,179.,72.,GOLD)}
  u.frame(380.,627.,520.,67.,NIGHT,0x6585ae);
  for i in 0..9{
  let x=388.+i as f32*56.;u.frame(x,634.,54.,53.,BLUE,if i==s.controls.slot{GOLD}else{0x465d77});
@@ -224,7 +241,7 @@ fn render(mut state:NonSendMut<Client>){
  if me.gear[i]!=0{u.icon(if me.gear[i]==1{2}else{1},x+30.,662.,44.)}
  }
  if me.charge>0.{u.rect(577.,392.,126.,9.,NIGHT);u.rect(580.,394.,me.charge*120.,5.,GOLD)}
- u.label(if me.blocking{"Blocking"}else if me.weapon()==1{"Left click to strike    /    Right click to block"}else if me.weapon()==2{"Hold right click to draw    /    Release to fire"}else{"Empty hand"},640.,607.,21.,CREAM);
+ u.rect(437.,591.,406.,30.,NIGHT);u.label(if me.blocking{"Blocking"}else if me.weapon()==1{"Left click to strike    /    Right click to block"}else if me.weapon()==2{"Hold right click to draw    /    Release to fire"}else{"Empty hand"},640.,607.,21.,CREAM);
  }
  if me.flash>0.26{draw_rectangle_lines(0.,0.,w,h,23.,Color::new(1.,0.14,0.08,0.62))}
  if s.view!=2{for (width,col) in [(4.,BLACK),(2.,WHITE)]{
@@ -254,7 +271,7 @@ fn render(mut state:NonSendMut<Client>){
  s.text_entry(100);let u=&s.ui;u.frame(28.,270.,860.,357.,NIGHT,GOLD);u.text("Server chat",47.,300.,31.,GOLD,false);
  for (j,line) in s.actual.chat.iter().rev().take(8).enumerate(){u.text(&line.chars().take(100).collect::<String>(),48.,535.-j as f32*27.,15.,CREAM,false)}
  u.frame(45.,566.,822.,42.,BLUE,0x7588a1);u.text(&format!("{}_",s.buf),56.,586.,15.,GOLD,false);
- if is_key_pressed(K::Enter){if !s.buf.trim().is_empty(){s.cmd(Cmd::Talk(s.buf.clone()))}s.panel=Panel::None}
+ if !s.just_chat&&is_key_pressed(K::Enter){if !s.buf.trim().is_empty(){s.cmd(Cmd::Talk(s.buf.clone()))}s.panel=Panel::None}
  }else if s.panel==Panel::Pause{
  u.fade();u.frame(410.,161.,460.,398.,NIGHT,GOLD);u.label("Game menu",640.,213.,48.,GOLD);
  if u.button("Resume",446.,266.,388.,50.,true){s.panel=Panel::None}
@@ -301,8 +318,11 @@ fn main(){
  if s.quit{break}
  if smoke{
  if frame==4{get_screen_data().export_png("test-menu.png");s.solo(true)}
+ if frame==10{s.view=1;}
  if frame==20{get_screen_data().export_png("test-third.png");s.view=0}
- if frame==35{get_screen_data().export_png("test-first.png");break}
+ if frame==35{get_screen_data().export_png("test-first.png");s.fullscreen()}
+ if frame==53{get_screen_data().export_png("test-full.png");s.fullscreen()}
+ if frame==65{break}
  frame+=1
  }
  drop(s);next_frame().await;

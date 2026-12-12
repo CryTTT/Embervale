@@ -70,6 +70,8 @@ impl Ui{
  self.text("Embervale",122.,68.,80.,GOLD,false);
  self.frame(42.,137.,320.,459.,0x112039,0xe7ad48);
  self.label("Game Modes",202.,170.,34.,GOLD);
+ for x in [69.,292.]{self.rect(x,169.,43.,2.,0xcb9344)}
+ for x in [50.,350.]{for y in [145.,584.]{self.rect(x,y,5.,5.,GOLD)}}
  let mut event=0;
  for k in 0..3{
  let y=201.+k as f32*79.;let on=*mode==k;let hot=self.over(59.,y,286.,67.);
@@ -77,7 +79,12 @@ impl Ui{
  self.icon(k,101.,y+34.,55.);
  self.text(MODES[k],144.,y+23.,29.,if on{GOLD}else{CREAM},false);
  self.text(["Sword & bow","Bows only","Swords only"][k],144.,y+48.,15.,0xd7e0ef,false);
- if on{self.label("*",320.,y+36.,35.,GOLD)}
+ if on{
+ let x=self.x+317.*self.s;let dy=self.y+(y+34.)*self.s;
+ draw_circle(x,dy,10.*self.s,c(GOLD));
+ draw_line(x-5.*self.s,dy,x-1.*self.s,dy+4.*self.s,3.*self.s,c(NIGHT));
+ draw_line(x-1.*self.s,dy+4.*self.s,x+6.*self.s,dy-4.*self.s,3.*self.s,c(NIGHT))
+ }
  if active&&hot&&is_mouse_button_pressed(MouseButton::Left){*mode=k}
  }
  if self.button("Practice vs Bot",59.,445.,286.,60.,true){event=1}
