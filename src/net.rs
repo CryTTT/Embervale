@@ -1,0 +1,96 @@
+use crate::game::*;
+use std::{net::{TcpListener,TcpStream,ToSocketAddrs},io::{Read,Write,BufReader,BufRead},thread,sync::mpsc::{self,Sender,Receiver},time::{Instant,Duration}};
+pub const PORT:u16=39815;
+pub struct Link{pub tx:Sender<Cmd>,pub rx:Receiver<Result<(u32,World),String>>}
+pub fn connect(addr:String,name:String,skin:usize)->Link{
+ let (tx,commands)=mpsc::channel::<Cmd>();let (frames,rx)=mpsc::channel();
+ thread::spawn(move||{
+ let open=||->std::io::Result<TcpStream>{
+ let host=if addr.contains(':'){addr}else{format!("{addr}:{PORT}")};
+ let peer=host.to_socket_addrs()?.next().ok_or(std::io::ErrorKind::InvalidInput)?;
+ let mut sock=TcpStream::connect_timeout(&peer,Duration::from_secs(4))?;
+ sock.set_nodelay(true)?;sock.set_read_timeout(Some(Duration::from_secs(8)))?;
+ writeln!(sock,"{}",serde_json::to_string(&Cmd::Join(name,skin))?)?;Ok(sock)};
+ let Ok(sock)=open() else{let _=frames.send(Err("Could not reach that server".into()));return};
+ let Ok(mut out)=sock.try_clone() else{return};
+ thread::spawn(move||{for cmd in commands{if writeln!(out,"{}",serde_json::to_string(&cmd).unwrap()).is_err(){break}}let _=out.shutdown(std::net::Shutdown::Both);});
+ let mut reader=BufReader::new(sock);
+ loop{
+ let mut line=String::new();
+ if reader.by_ref().take(200000).read_line(&mut line).unwrap_or(0)==0{break}
+ let Ok(state)=serde_json::from_str::<(u32,World)>(&line)else{break};
+ if frames.send(Ok(state)).is_err(){return}
+ }
+ let _=frames.send(Err("Disconnected from the server".into()));
+ });
+ Link{tx,rx}
+}
+struct Client{id:u32,s:TcpStream,buf:Vec<u8>,out:Vec<u8>,seen:Instant,msg:Instant,bad:bool}
+pub fn host(port:u16)->std::io::Result<(u16,Sender<()>)>{
+ let l=TcpListener::bind(("0.0.0.0",port))?;l.set_nonblocking(true)?;let addr=l.local_addr()?.port();
+ let (stop,rx)=mpsc::channel();
+ thread::spawn(move||{
+ let mut w=World::default();let mut clients:Vec<Client>=Vec::new();let mut id=0;
+ let mut frame=Instant::now();let mut prev=frame;let mut acc=0.;
+ while rx.try_recv().is_err(){
+ let now=Instant::now();
+ if let Ok((s,_))=l.accept(){if clients.len()<16{
+ id+=1;let _=s.set_nodelay(true);let _=s.set_nonblocking(true);
+ clients.push(Client{id,s,buf:vec![],out:vec![],seen:now,msg:now-Duration::from_secs(1),bad:false});
+ }}
+ for peer in &mut clients{
+ let mut data=[0u8;4096];
+ match peer.s.read(&mut data){
+ Ok(0)=>peer.bad=true,
+ Ok(n)=>{peer.buf.extend_from_slice(&data[..n]);
+ while let Some(end)=peer.buf.iter().position(|v|*v==10){
+ let raw:Vec<_>=peer.buf.drain(..=end).collect();
+ if let Ok(cmd)=serde_json::from_slice::<Cmd>(&raw){
+ if matches!(cmd,Cmd::Talk(_)){if peer.msg.elapsed().as_millis()<450{continue}peer.msg=now}
+ peer.seen=now;w.act(peer.id,cmd)
+ }}
+ if peer.buf.len()>8192{peer.bad=true}
+ }
+ Err(e)=>if e.kind()!=std::io::ErrorKind::WouldBlock{peer.bad=true}
+ }
+ if peer.seen.elapsed().as_secs()>9{peer.bad=true}
+ }
+ clients.retain(|c|{if c.bad{w.remove(c.id)}!c.bad});
+ acc+=(now-prev).as_secs_f32().min(0.1);prev=now;
+ while acc>=STEP{w.update(STEP);acc-=STEP}
+ if frame.elapsed()>=Duration::from_millis(24){
+ frame=now;
+ for c in &mut clients{
+ if c.out.is_empty()&&w.get(c.id).is_some(){
+ c.out=serde_json::to_vec(&(c.id,&w)).unwrap();c.out.push(10)}
+ if !c.out.is_empty(){match c.s.write(&c.out){
+ Ok(n)=>{c.out.drain(..n);}
+ Err(e)=>if e.kind()!=std::io::ErrorKind::WouldBlock{c.bad=true}
+ }}
+ }
+ }
+ thread::sleep(Duration::from_millis(2));
+ }
+ });
+ Ok((addr,stop))
+}
+pub fn check(){
+ let (port,stop)=host(0).unwrap();let a=connect(format!("127.0.0.1:{port}"),"Rowan".into(),0);let b=connect(format!("127.0.0.1:{port}"),"Fox".into(),3);
+ let recv=|l:&Link|l.rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
+ let (x,_)=recv(&a);let (y,_)=recv(&b);
+ a.tx.send(Cmd::Talk("Hello".into())).unwrap();a.tx.send(Cmd::Duel(y,2)).unwrap();
+ let mut ok=false;
+ for _ in 0..20{let (_,w)=recv(&b);if w.get(y).unwrap().invite==x&&!w.chat.is_empty(){ok=true;break}}
+ assert!(ok);b.tx.send(Cmd::Accept).unwrap();
+ let mut won=false;
+ for n in 0..520{
+ let (_,w)=recv(&a);let me=w.get(x).unwrap();
+ if me.enemy!=0{let q=w.get(y).unwrap();let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.timer,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
+ b.tx.send(Cmd::Controls(Input::default())).unwrap();
+ if me.result==1{won=true;break}
+ }
+ assert!(won);let _=stop.send(());
+ std::fs::write("network-test.txt","Two TCP clients connected. Chat, challenge, accept, movement, sword hits and victory passed.").unwrap();
+}
+
+
