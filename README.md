@@ -12,6 +12,8 @@ The host can also run Embervale.exe --server as a standalone process. The protoc
 
 In the plaza, press M to select a mode and R to queue. Both players must select the same mode. Press F near another player to challenge them, or P to select a player. Accept with Y or decline with N.
 
+After a match, press **R** to replay against the bot or request a rematch with your opponent. Both online players must agree. Press **Enter** to return to the plaza instead. Use the same build on both PCs for rematches.
+
 | Action | Input |
 | --- | --- |
 | Move and aim | WASD and mouse |
@@ -33,7 +35,7 @@ Use a Windows Rust toolchain with the appropriate system linker and Windows libr
     .\target\release\embervale.exe --smoke
     .\target\release\embervale.exe --network-test
 
-The smoke test captures menu, camera and fullscreen frames in the current directory. The network test runs a server and two clients on loopback and checks chat, a direct challenge, movement, hits and both results.
+The smoke test captures menu, camera and fullscreen frames in the current directory. The network test runs a server and two clients on loopback and checks chat, a direct challenge, movement, hits, both results and a mutually accepted rematch.
 
 To regenerate models with Sculta on PATH, run .\Build-Models.ps1 and rebuild.
 

@@ -11,12 +11,13 @@ pub struct Input{pub x:f32,pub z:f32,pub yaw:f32,pub pitch:f32,pub sprint:bool,p
 pub struct Hero{
  pub id:u32,pub name:String,pub skin:usize,pub pos:Vec3,pub vel:Vec3,pub kb:Vec3,pub yaw:f32,pub pitch:f32,pub hp:i32,pub gait:f32,pub attack:f32,pub flash:f32,pub charge:f32,pub blocking:bool,pub running:bool,pub spent:bool,pub low:f32,pub slot:usize,pub gear:[u8;9],pub input:Input,pub drop:Option<(Vec3,usize,u8,f32)>,pub crit:bool,
  pub enemy:u32,pub mode:usize,pub timer:f32,pub queue:bool,pub invite:u32,pub invite_t:f32,pub imode:usize,pub result:i8,pub bot:bool,
- #[serde(skip)] jump_pending:bool
+ #[serde(skip)] jump_pending:bool,
+ #[serde(default)] pub rematch:bool
 }
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,timer:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,jump_pending:false}
+ Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,timer:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,jump_pending:false,rematch:false}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.58-self.low)}
@@ -51,7 +52,7 @@ pub struct Bolt{pub pos:Vec3,pub v:Vec3,pub owner:u32,pub target:u32,pub dmg:i32
 #[derive(Serialize,Deserialize,Clone,Default,Debug)]
 pub struct World{pub p:Vec<Hero>,pub arrows:Vec<Bolt>,pub chat:Vec<String>,pub time:f32}
 #[derive(Serialize,Deserialize,Clone,Debug)]
-pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize)}
+pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize),Rematch}
 impl World{
  pub fn get(&self,id:u32)->Option<&Hero>{self.p.iter().find(|p|p.id==id)}
  pub fn at(&self,id:u32)->Option<usize>{self.p.iter().position(|p|p.id==id)}
@@ -86,6 +87,18 @@ impl World{
  Cmd::Leave=>{
  if let Some(j)=self.at(target){if self.p[j].enemy==id && self.p[j].result==0{self.p[j].result=1;self.p[j].timer=0.;}}
  self.p[i].reset();self.p.retain(|p|!(p.bot&&p.id==target));self.arrows.retain(|b|b.owner!=id&&b.target!=id)
+ }
+ Cmd::Rematch if self.p[i].result!=0=>{
+     let Some(j)=self.at(target) else {return};
+     if self.p[j].enemy!=id || self.p[j].result==0 {return}
+     self.p[i].rematch=true;
+     if self.p[j].bot || self.p[j].rematch {
+         let mode=self.p[i].mode;
+         self.arrows.retain(|b|b.owner!=id && b.owner!=target);
+         self.p[i].enemy=0;
+         self.p[j].enemy=0;
+         self.pair(id,target,mode);
+     }
  }
  _ if target!=0=>{}
  Cmd::Cancel=>self.p[i].queue=false,
@@ -312,5 +325,47 @@ mod tests {
         let (a,b) = (w.p[0].pos,w.p[1].pos);
         assert!(a.distance(b) > 0.81);
         assert!(a.max_element() <= 9.7 && b.max_element() <= 9.7);
+    }
+
+    #[test]
+    fn rematch_needs_both_players_and_resets_round() {
+        let mut w = lobby();
+        w.pair(1, 2, 1);
+        w.act(1, Cmd::Rematch);
+        assert!(!w.p[0].rematch);
+        w.p[0].hp = 0;
+        w.update(STEP);
+        w.act(1, Cmd::Rematch);
+        w.act(1, Cmd::Rematch);
+        assert_eq!(w.p[0].result, -1);
+        w.act(2, Cmd::Rematch);
+        for p in &w.p[..2] {
+            assert_eq!((p.hp, p.result, p.mode, p.weapon()), (100, 0, 1, 2));
+            assert!(!p.rematch && p.timer > 90.);
+        }
+    }
+
+    #[test]
+    fn rematch_cannot_pull_opponent_from_new_match() {
+        let mut w = lobby();
+        w.pair(1, 2, 0);
+        w.act(2, Cmd::Leave);
+        w.pair(2, 3, 1);
+        w.act(1, Cmd::Rematch);
+        assert_eq!(w.get(2).unwrap().enemy, 3);
+        assert!(!w.get(1).unwrap().rematch);
+    }
+
+    #[test]
+    fn bot_replays_without_creating_another_rival() {
+        let mut w = lobby();
+        w.act(1, Cmd::Bot(2));
+        let rival = w.p[0].enemy;
+        w.p[0].hp = 0;
+        w.update(STEP);
+        w.act(1, Cmd::Rematch);
+        assert_eq!(w.p.len(), 4);
+        assert!(w.get(rival).unwrap().bot);
+        assert_eq!(w.p[0].result, 0);
     }
 }

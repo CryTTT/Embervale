@@ -66,7 +66,8 @@ fn input(mut state:NonSendMut<Client>){
  }
  if s.panel==Panel::Wait&&is_key_pressed(K::Escape){s.home();return}
  let Some(me)=s.actual.get(s.id).cloned()else{s.capture();return};
- if me.enemy!=s.prev_enemy{
+ let restart=me.result==0 && s.visible.get(s.id).is_some_and(|p|p.result!=0);
+ if me.enemy!=s.prev_enemy || restart{
  s.controls=Input{yaw:me.yaw,pitch:me.pitch,..Default::default()};s.prev_enemy=me.enemy;s.panel=Panel::None;
  s.mode=if me.enemy!=0{me.mode}else{s.mode};s.wait=2;
  }
@@ -145,7 +146,7 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
  let Some(p)=s.actual.get(a.id)else{continue};
  let me=a.id==s.id;let dt=s.dt;
  let mut next=p.clone();
- if p.enemy==a.enemy&&p.pos.distance(a.draw.pos)<3.{
+ if p.enemy==a.enemy&&p.result==a.draw.result&&p.pos.distance(a.draw.pos)<3.{
  let old=&a.draw;
  if s.net.is_some(){
  let prediction=if me&&p.timer<=90.{let input=s.controls;(forward(input.yaw)*input.z+forward(input.yaw+1.5708)*input.x).clamp_length_max(1.)*p.vel.xz().length()}else{p.vel};
@@ -250,10 +251,21 @@ fn render(mut state:NonSendMut<Client>){
  }}
  if s.until>now{u.label(&s.toast,640.,157.,29.,GOLD)}
  if me.result!=0{
- u.fade();u.frame(410.,201.,460.,310.,NIGHT,GOLD);u.label(match me.result{1=>"Victory!",2=>"Draw",_=>"Defeat"},640.,263.,59.,GOLD);
- u.label(&format!("{}   /   {} HP remaining",MODES[me.mode],me.hp),640.,317.,18.,CREAM);
- if u.button("Return to lobby",450.,361.,380.,50.,true)||is_key_pressed(K::Enter){s.cmd(Cmd::Leave)}
- else if u.button("Main menu",450.,429.,380.,46.,false){s.home()}
+ let rival=s.actual.get(me.enemy).filter(|p|p.enemy==s.id && p.result!=0);
+ u.fade();u.frame(410.,163.,460.,394.,NIGHT,GOLD);
+ u.label(match me.result{1=>"Victory!",2=>"Draw",_=>"Defeat"},640.,222.,55.,GOLD);
+ u.label(&format!("{}   /   {} HP remaining",MODES[me.mode],me.hp),640.,273.,18.,CREAM);
+ let replay=match rival {
+     None=>{u.label("Opponent left the match",640.,333.,22.,CREAM);false}
+     Some(_) if me.rematch=>{u.label("Waiting for opponent...",640.,333.,22.,GOLD);false}
+     Some(p)=>{
+         let label=if p.bot{"Play again  [R]"}else if p.rematch{"Accept rematch  [R]"}else{"Rematch  [R]"};
+         u.button(label,450.,308.,380.,50.,true)||is_key_pressed(K::R)
+     }
+ };
+ if replay{s.cmd(Cmd::Rematch)}
+ else if u.button("Return to lobby",450.,377.,380.,50.,rival.is_none())||is_key_pressed(K::Enter){s.cmd(Cmd::Leave)}
+ else if u.button("Main menu",450.,446.,380.,46.,false){s.home()}
  return
  }
  if me.invite!=0{

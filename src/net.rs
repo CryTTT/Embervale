@@ -96,6 +96,20 @@ pub fn check(){
     if w.get(y).unwrap().result == -1 { lost=true; break; }
  }
  assert!(lost,"Both clients must agree on the winner");
+ a.tx.send(Cmd::Rematch).unwrap();
+ let wait_for=|link:&Link,ready:fn(&Hero,&Hero)->bool|{
+     for _ in 0..80 {
+         let (_,w)=recv(link);
+         if ready(w.get(x).unwrap(),w.get(y).unwrap()){return}
+     }
+     panic!("rematch state did not arrive");
+ };
+ wait_for(&b,|a,b|a.rematch && b.result == -1);
+ b.tx.send(Cmd::Rematch).unwrap();
+ for link in [&a,&b] {
+     wait_for(link,|a,b|a.timer>90. && b.timer>90. && a.hp==100 && b.hp==100
+         && a.result==0 && b.result==0 && a.mode==2 && b.mode==2);
+ }
  let _=stop.send(());
- std::fs::write("network-test.txt","Two TCP clients connected. Chat, challenge, accept, movement, sword hits and victory passed.").unwrap();
+ std::fs::write("network-test.txt","Two TCP clients connected. Chat, challenge, accept, movement, sword hits, victory and mutual rematch passed.").unwrap();
 }
