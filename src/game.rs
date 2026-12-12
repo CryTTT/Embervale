@@ -31,10 +31,11 @@ impl Hero{
  let b=1.-(-rate*dt).exp();
  self.vel.x+=(want.x-self.vel.x)*b;self.vel.z+=(want.z-self.vel.z)*b;
  if grounded&&c.jump{self.vel.y=8.8;if self.running{self.kb+=forward(c.yaw)*2.4}}
- self.vel.y-=31.*dt;self.pos+=(self.vel+self.kb)*dt;self.kb*=(-dt*(if grounded{11.}else{5.5})).exp();
+ let before=self.pos; self.vel.y-=31.*dt;self.pos+=(self.vel+self.kb)*dt;self.kb*=(-dt*(if grounded{11.}else{5.5})).exp();
  if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.}
  self.pos.x=self.pos.x.clamp(-9.7,9.7);self.pos.z=self.pos.z.clamp(-9.7,9.7);
- self.gait+=self.vel.xz().length()*dt*2.9;
+ if self.pos.x==before.x {self.vel.x=0.} if self.pos.z==before.z {self.vel.z=0.}
+ self.gait+=(self.pos-before).xz().length().min(self.vel.xz().length()*dt)*2.9;
  }
  pub fn hit(&mut self,dir:Vec3,dmg:i32,strong:bool,critical:bool){
  if self.flash>0.{return}
@@ -79,7 +80,7 @@ impl World{
  if !txt.is_empty(){self.chat.push(format!("{}  {}",self.p[i].name,txt));if self.chat.len()>12{self.chat.remove(0);}}
  }
  Cmd::Leave=>{
- if let Some(j)=self.at(target){if self.p[j].result==0{self.p[j].result=1;self.p[j].timer=0.;}}
+ if let Some(j)=self.at(target){if self.p[j].enemy==id && self.p[j].result==0{self.p[j].result=1;self.p[j].timer=0.;}}
  self.p[i].reset();self.p.retain(|p|!(p.bot&&p.id==target));self.arrows.retain(|b|b.owner!=id&&b.target!=id)
  }
  _ if target!=0=>{}
@@ -158,4 +159,76 @@ impl World{
  }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
 
+    fn lobby() -> World {
+        let mut w = World::default();
+        for id in 1..=3 {
+            w.act(id, Cmd::Join(format!("Hero{id}"), id as usize));
+        }
+        w
+    }
+
+    #[test]
+    fn leaving_old_results_cannot_end_another_duel() {
+        let mut w = lobby();
+        w.pair(1, 2, 0);
+        w.act(1, Cmd::Leave);
+        assert_eq!(w.get(2).unwrap().result, 1);
+        w.pair(1, 3, 2);
+        w.remove(2);
+        assert_eq!(w.get(1).unwrap().result, 0);
+        assert_eq!(w.get(1).unwrap().enemy, 3);
+        assert_eq!(w.get(3).unwrap().enemy, 1);
+    }
+
+    #[test]
+    fn queues_match_only_same_mode_and_assign_equipment() {
+        for mode in 0..3 {
+            let mut w = lobby();
+            w.act(1, Cmd::Queue(mode));
+            w.act(2, Cmd::Queue((mode + 1) % 3));
+            w.act(3, Cmd::Queue(mode));
+            let p = w.get(1).unwrap();
+            assert_eq!(p.enemy, 3);
+            assert!(w.get(2).unwrap().queue);
+            assert_eq!(p.gear[..2], [[1, 2], [2, 0], [1, 0]][mode]);
+        }
+    }
+
+    #[test]
+    fn stationary_feet_at_wall_and_jump_lands() {
+        let mut p = Hero::new(1, "Knight".into(), 0);
+        p.pos = vec3(0., 0., -9.7);
+        p.input = Input { z: 1., jump: true, ..Default::default() };
+        p.walk(STEP);
+        assert!(p.pos.y > 0.);
+        p.input.jump = false;
+        for _ in 0..120 { p.walk(STEP); }
+        assert_eq!(p.gait, 0.);
+        assert_eq!(p.vel, Vec3::ZERO);
+        assert_eq!(p.pos.y, 0.);
+    }
+
+    #[test]
+    fn blocking_and_damage_window() {
+        let mut p = Hero::new(2, "Scout".into(), 1);
+        p.blocking = true;
+        p.hit(Vec3::X, 18, false, false);
+        p.hit(Vec3::X, 18, false, false);
+        assert_eq!(p.hp, 91);
+    }
+
+    #[test]
+    fn charged_shot_reaches_opponent() {
+        let mut w = lobby();
+        w.pair(1, 2, 1);
+        w.act(1, Cmd::Controls(Input { hold: true, pitch: 0.075, ..Default::default() }));
+        for _ in 0..500 { w.update(STEP); }
+        w.act(1, Cmd::Controls(Input { pitch: 0.075, ..Default::default() }));
+        for _ in 0..90 { w.update(STEP); }
+        assert!(w.get(2).unwrap().hp < 100);
+    }
+}

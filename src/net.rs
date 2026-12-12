@@ -89,8 +89,13 @@ pub fn check(){
  b.tx.send(Cmd::Controls(Input::default())).unwrap();
  if me.result==1{won=true;break}
  }
- assert!(won);let _=stop.send(());
+ assert!(won);
+ let mut lost=false;
+ for _ in 0..550 {
+    let (_,w)=recv(&b);
+    if w.get(y).unwrap().result == -1 { lost=true; break; }
+ }
+ assert!(lost,"Both clients must agree on the winner");
+ let _=stop.send(());
  std::fs::write("network-test.txt","Two TCP clients connected. Chat, challenge, accept, movement, sword hits and victory passed.").unwrap();
 }
-
-
