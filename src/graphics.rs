@@ -41,32 +41,48 @@ const SHADOW_RING:[(f32,f32);12]=[
 #[derive(Clone,Copy,Default)]
 struct AnimState{
  prev_pos:Vec3,
- prev_vy:f32,
  prev_yaw:f32,
  yaw_vel:f32,
+ smooth_vel:Vec2,
  land_squash:f32,
  land_vel:f32,
+ land_cooldown:f32,
+ air_vy_min:f32,
+ was_grounded:bool,
  stride_phase:f32,
  cape_lag:Vec2,
  air_blend:f32,
  init:bool,
 }
 impl AnimState{
- fn step(&mut self,p:&Hero,dt:f32){
-  if !self.init{
-   self.prev_pos=p.pos;self.prev_vy=p.vel.y;self.prev_yaw=p.yaw;
-   self.stride_phase=p.gait;self.init=true;return;
+ fn step(&mut self,p:&Hero,dt:f32)->bool{
+  if !self.init||p.pos.distance_squared(self.prev_pos)>4.{
+   self.prev_pos=p.pos;self.prev_yaw=p.yaw;
+   self.smooth_vel=Vec2::ZERO;
+   self.was_grounded=p.pos.y<=0.02;
+   self.air_vy_min=0.;self.land_cooldown=0.;
+   self.stride_phase=p.gait;self.init=true;return false;
   }
   let dyaw=(p.yaw-self.prev_yaw).sin().atan2((p.yaw-self.prev_yaw).cos());
   let raw_yaw_vel=(dyaw/dt).clamp(-10.,10.);
   self.yaw_vel+=(raw_yaw_vel-self.yaw_vel)*(1.-(-12.*dt).exp());
 
-  let grounded=p.pos.y<=0.035;
-  let was_air=self.prev_pos.y>0.035||self.prev_vy< -1.2;
-  if grounded&&was_air&&self.prev_vy< -0.8{
-   let impact=(-self.prev_vy).clamp(1.5,14.)*0.042;
-   self.land_vel+=impact*14.;
+  self.land_cooldown=(self.land_cooldown-dt).max(0.);
+  let grounded=p.pos.y<=0.02;
+  if !grounded{
+   let est_vy=((p.pos.y-self.prev_pos.y)/dt).min(p.vel.y);
+   self.air_vy_min=self.air_vy_min.min(est_vy);
   }
+  let mut landed=false;
+  if grounded&&!self.was_grounded&&self.air_vy_min< -1.2&&self.land_cooldown<=0.{
+   let impact=(-self.air_vy_min).clamp(1.5,14.)*0.042;
+   self.land_vel+=impact*14.;
+   self.land_cooldown=0.14;
+   landed=true;
+  }
+  if grounded{self.air_vy_min=0.;}
+  self.was_grounded=grounded;
+
   let acc=-150.*self.land_squash-19.*self.land_vel;
   self.land_vel+=acc*dt;
   self.land_squash=(self.land_squash+self.land_vel*dt).clamp(-0.04,0.22);
@@ -74,21 +90,28 @@ impl AnimState{
   let target_air=if grounded{0.}else{1.};
   self.air_blend+=(target_air-self.air_blend)*(1.-(-14.*dt).exp());
 
-  let horiz_speed=p.vel.xz().length();
+  // Drive locomotion from actual rendered displacement so wall/obstacle blocking stops feet cleanly
+  let disp_vel=(p.pos-self.prev_pos).xz()/dt;
+  self.smooth_vel+=(disp_vel-self.smooth_vel)*(1.-(-22.*dt).exp());
+  if self.smooth_vel.length_squared()<0.002&&disp_vel.length_squared()<0.002{
+   self.smooth_vel=Vec2::ZERO;
+  }
+  let horiz_speed=self.smooth_vel.length();
   let ground_factor=1.-self.air_blend*0.85;
   if horiz_speed>0.06{
-   self.stride_phase=(self.stride_phase+horiz_speed*4.2*dt*ground_factor).rem_euclid(TAU);
+   self.stride_phase=(self.stride_phase+horiz_speed*4.425*dt*ground_factor).rem_euclid(TAU);
   }else{
    let nearest=if self.stride_phase<PI{0.}else{TAU};
    self.stride_phase+=(nearest-self.stride_phase)*(1.-(-8.*dt).exp());
   }
 
   let r=Quat::from_rotation_y(-p.yaw);
-  let local_v=(r.inverse()*vec3(p.vel.x,0.,p.vel.z)).xz();
+  let local_v=(r.inverse()*vec3(self.smooth_vel.x,0.,self.smooth_vel.y)).xz();
   let target_lag=vec2(local_v.x*0.045+self.yaw_vel*0.025,local_v.y*0.055);
   self.cape_lag+=(target_lag-self.cape_lag)*(1.-(-9.*dt).exp());
 
-  self.prev_pos=p.pos;self.prev_vy=p.vel.y;self.prev_yaw=p.yaw;
+  self.prev_pos=p.pos;self.prev_yaw=p.yaw;
+  landed
  }
 }
 struct StaticBatch{mesh:Mesh,center:Vec3,radius:f32}
@@ -103,7 +126,8 @@ pub struct Graphics{
  last_time:f32,
  building:bool,
  bench_on:bool,
- bench_dt:Vec<f32>,
+ bench_ring:[f32;60],
+ bench_len:usize,
 }
 fn blank()->Mesh{Mesh{vertices:Vec::with_capacity(2048),indices:Vec::with_capacity(4960),texture:None}}
 fn quad(m:&mut Mesh,p:[Vec3;4],uv:[Vec2;4],c:Color){
@@ -126,7 +150,7 @@ impl Graphics{
  let mut floor=blank();floor.texture=Some(ground);
  quad(&mut floor,[vec3(-13.,0.,-13.),vec3(13.,0.,-13.),vec3(13.,0.,13.),vec3(-13.,0.,13.)],[Vec2::ZERO,Vec2::X,Vec2::ONE,Vec2::Y],WHITE);
  let bench_on=std::env::var_os("EMBER_BENCH").is_some();
- let mut s=Self{parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_dt:Vec::with_capacity(256)};
+ let mut s=Self{parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
  s.terrain();s.flush_static();s.building=false;s.begin_batches();s
  }
  fn begin_batches(&mut self){
@@ -476,13 +500,36 @@ impl Graphics{
   self.ball(at+rot*vec3(0.,-0.02*scale,-0.045*scale),Vec3::splat(0.068*scale),GOLD);
   self.ball(at+rot*vec3(0.,-0.02*scale,-0.072*scale),Vec3::splat(0.036*scale),0x0e9df4);
  }
+ fn foot_local(anim:&AnimState,move_dir:Vec2,move_blend:f32,run_blend:f32,idle_sway:f32,air_vy:f32,side:f32)->(Vec3,f32,f32){
+  let lat_half=0.105;
+  let fwd_half=0.355;
+  let phase=(anim.stride_phase+if side>0.{0.}else{PI}).rem_euclid(TAU);
+  let (sweep,lift)=if phase<PI{
+   (-phase.cos(),phase.sin().powf(0.85)*(0.125+0.105*run_blend))
+  }else{
+   let u=(phase-PI)/PI;
+   (1.-2.*u,0.)
+  };
+  // Stance width 0.155 > lat_half 0.105 guarantees feet never cross the centerline during strafing
+  let ground_foot=vec3(
+   0.155*side+idle_sway*0.3+move_dir.x*lat_half*sweep*move_blend,
+   0.105+lift*move_blend,
+   move_dir.y*fwd_half*sweep*move_blend
+  );
+  let air_foot=vec3(
+   0.155*side,
+   0.105+if side>0.{0.16*air_vy.max(0.)+0.04}else{0.06}+(-air_vy).max(0.)*0.03,
+   if side>0.{-0.14*air_vy.max(0.)}else{0.18}
+  );
+  (ground_foot.lerp(air_foot,anim.air_blend),lift,phase)
+ }
  fn hero(&mut self,p:&Hero,anim:&AnimState,t:f32,own:bool){
   let r=Quat::from_rotation_y(-p.yaw);
-  let horiz_speed=p.vel.xz().length();
+  let horiz_speed=anim.smooth_vel.length();
   let move_blend=(horiz_speed/0.45).clamp(0.,1.);
   let run_blend=((horiz_speed-3.5)/2.2).clamp(0.,1.);
   let ground_blend=1.-anim.air_blend;
-  let local_v=(r.inverse()*vec3(p.vel.x,0.,p.vel.z)).xz();
+  let local_v=(r.inverse()*vec3(anim.smooth_vel.x,0.,anim.smooth_vel.y)).xz();
   let move_dir=if horiz_speed>0.08{local_v/horiz_speed}else{vec2(0.,-1.)};
 
   // Natural idle breathing (phased per character) & subtle weight shift
@@ -512,33 +559,13 @@ impl Graphics{
   let swing=(PI*(p.attack/0.22)).sin();
   let mut hand=Vec3::ZERO;
 
-  // Exact foot-sliding-free stride: stride_half = 0.374m matches 4.2 rad/s per m/s
-  let stride_half=0.374;
   let air_vy=(p.vel.y/9.).clamp(-1.,1.);
 
   for side in [-1.,1.]{
-   let phase=(anim.stride_phase+if side>0.{0.}else{PI}).rem_euclid(TAU);
-   let (sweep,lift)=if phase<PI{
-    (-phase.cos(),phase.sin().powf(0.85)*(0.125+0.105*run_blend))
-   }else{
-    let u=(phase-PI)/PI;
-    (1.-2.*u,0.)
-   };
-
-   let ground_foot=vec3(
-    0.135*side+idle_sway*0.3+move_dir.x*stride_half*sweep*move_blend,
-    0.105+lift*move_blend,
-    move_dir.y*stride_half*sweep*move_blend
-   );
-   let air_foot=vec3(
-    0.145*side,
-    0.105+if side>0.{0.16*air_vy.max(0.)+0.04}else{0.06}+(-air_vy).max(0.)*0.03,
-    if side>0.{-0.14*air_vy.max(0.)}else{0.18}
-   );
-   let local_foot=ground_foot.lerp(air_foot,anim.air_blend);
+   let (local_foot,lift,phase)=Self::foot_local(anim,move_dir,move_blend,run_blend,idle_sway,air_vy,side);
    let foot=p.pos+r*local_foot;
 
-   let hip=o(0.13*side,0.62,0.);
+   let hip=o(0.145*side,0.62,0.);
    let knee_bend=0.09+0.08*lift*move_blend+anim.land_squash*0.55+anim.air_blend*(if side>0.{0.14}else{0.05});
    let knee=(foot+hip)*0.5+r*vec3(0.015*side*anim.land_squash,0.02*anim.land_squash,-knee_bend);
    let leg_col=if skin==0{0x3c4d6d}else if skin==2{0x2b1d47}else{INK};
@@ -811,23 +838,81 @@ impl Graphics{
  }
  for m in &self.batches[..self.active_batches]{draw_mesh(m)}
  if self.bench_on{
-  self.bench_dt.push(get_frame_time());
-  if self.bench_dt.len()%30==0{
-   let mut sorted=self.bench_dt.clone();
+  self.bench_ring[self.bench_len%60]=get_frame_time();
+  self.bench_len+=1;
+  if self.bench_len%60==0{
+   let mut sorted=self.bench_ring;
    sorted.sort_by(|a,b|a.total_cmp(b));
-   let n=sorted.len();
-   let avg=sorted.iter().sum::<f32>()/n as f32;
-   let p95=sorted[(n*95/100).min(n-1)];
-   let max=sorted[n-1];
+   let avg=sorted.iter().sum::<f32>()/60.;
+   let p95=sorted[57];
+   let max=sorted[59];
    let static_tris:usize=self.static_world.iter().map(|b|b.mesh.indices.len()/3).sum();
    let dyn_tris:usize=self.batches[..self.active_batches].iter().map(|m|m.indices.len()/3).sum();
    let report=format!(
     "frames={} avg_ms={:.2} fps={:.1} p95_ms={:.2} max_ms={:.2} static_drawn={}/{} static_tris={} dyn_batches={} dyn_tris={}\n",
-    n,avg*1000.,1./avg.max(0.0001),p95*1000.,max*1000.,static_drawn,self.static_world.len(),static_tris,self.active_batches,dyn_tris
+    self.bench_len,avg*1000.,1./avg.max(0.0001),p95*1000.,max*1000.,static_drawn,self.static_world.len(),static_tris,self.active_batches,dyn_tris
    );
    let _=std::fs::write("bench-report.txt",report);
   }
  }
  set_default_camera();cam
+ }
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]
+ fn landing_triggers_once_per_jump_across_framerates(){
+  for fps in [30,60,120,144,240]{
+   let dt=1./fps as f32;
+   let mut h=Hero::new(1,"Test".into(),0);
+   h.pos=Vec3::ZERO;
+   let mut anim=AnimState::default();
+   let mut sim_pos_y=0.0f32;
+   let mut sim_vel_y=8.8f32;
+   let mut acc=0.0f32;
+   let mut triggers=0usize;
+   let total_frames=fps*2;
+   for _ in 0..total_frames{
+    acc+=dt;
+    while acc>=STEP{
+     sim_vel_y-=31.*STEP;
+     sim_pos_y+=sim_vel_y*STEP;
+     if sim_pos_y<0.{sim_pos_y=0.;sim_vel_y=0.;}
+     acc-=STEP;
+    }
+    // Mirror main.rs motion() interpolation of rendered pos.y while vel.y comes from sim
+    h.pos.y+= (sim_pos_y-h.pos.y)*(1.-(-dt*73.).exp());
+    h.vel.y=sim_vel_y;
+    if anim.step(&h,dt){triggers+=1;}
+   }
+   assert_eq!(triggers,1,"expected 1 landing trigger at {fps} FPS, got {triggers}");
+  }
+ }
+ #[test]
+ fn strafing_legs_never_cross(){
+  let mut anim=AnimState::default();
+  anim.air_blend=0.;
+  for dir_x in [-1.0f32,1.0,-0.707,0.707]{
+   let dir_y=if dir_x.abs()<0.9{-0.707}else{0.};
+   let move_dir=vec2(dir_x,dir_y).normalize();
+   for step in 0..64{
+    anim.stride_phase=step as f32/64.*TAU;
+    let (left,_,_)=Graphics::foot_local(&anim,move_dir,1.,0.5,0.012,0.,-1.);
+    let (right,_,_)=Graphics::foot_local(&anim,move_dir,1.,0.5,0.012,0.,1.);
+    assert!(left.x < -0.04 && right.x > 0.04 && left.x < right.x,
+     "legs crossed for dir {:?} at phase {}: left.x={}, right.x={}",move_dir,anim.stride_phase,left.x,right.x);
+   }
+  }
+ }
+ #[test]
+ fn clamped_position_stops_stride_even_with_nonzero_vel(){
+  let mut h=Hero::new(1,"Wall".into(),0);
+  h.pos=vec3(9.7,0.,0.);
+  h.vel=vec3(5.8,0.,0.);
+  let mut anim=AnimState::default();
+  anim.step(&h,1./60.);
+  for _ in 0..20{anim.step(&h,1./60.);}
+  assert!(anim.smooth_vel.length()<0.01,"smooth_vel did not decay when position stopped: {:?}",anim.smooth_vel);
  }
 }
