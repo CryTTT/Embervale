@@ -17,7 +17,7 @@ struct Client{
 }
 impl Client{
  fn new()->Self{
- let ui=Ui::new();let gfx=Graphics::new(ui.sky.clone(),ui::image(include_bytes!("../assets/arena.png")));
+ let ui=Ui::new();let gfx=Graphics::new(ui::image(include_bytes!("../assets/arena.png")));
  Self{ui,gfx,actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,last_w:-1.,double:false,fov:0.,smoke:false,smoke_frame:0,sensitivity:1.,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
@@ -97,6 +97,7 @@ fn input(mut state:NonSendMut<Client>){
  c.x=0.;c.z=0.;c.sprint=false;c.shift=false;c.hold=false;
  if s.smoke {
      let frame=s.smoke_frame;
+     if frame>=100 {c.pitch=0.63;c.yaw=-0.45;}
      c.z=if (7..=58).contains(&frame){1.}else{0.};
      c.sprint=true;
      c.jump=frame==25;
@@ -198,6 +199,7 @@ fn render(mut state:NonSendMut<Client>){
  let s=&mut *state;clear_background(color(0x77c7ed));
  let w=screen_width();let h=screen_height();let now=get_time();
  if s.actual.get(s.id).is_none(){
+ s.gfx.showcase(s.skin,s.mode,now as f32);
  let before=s.panel;
  let event=s.ui.menu(&s.name,s.skin,&mut s.mode,before==Panel::Home);
  if event!=0&&!s.silent{audio::cue(0)}
@@ -363,6 +365,7 @@ fn main(){
  let mut s=app.world_mut().non_send_resource_mut::<Client>();
  if s.quit{break}
  if smoke{
+ if frame<4 {get_screen_data().export_png(&format!("test-hero{frame}.png"));s.skin=(s.skin+1)%4;}
  if frame==4{get_screen_data().export_png("test-menu.png");s.solo(true)}
  if frame==6{assert_eq!(s.view,0);get_screen_data().export_png("test-first.png");s.view=1;}
  if frame==20{
@@ -385,7 +388,7 @@ fn main(){
      s.fullscreen()
  }
  if frame==98{get_screen_data().export_png("test-full.png");s.fullscreen()}
- if frame==108{break}
+ if frame==108{get_screen_data().export_png("test-sky.png");break}
  s.smoke_frame=frame+1;
  frame+=1
  }

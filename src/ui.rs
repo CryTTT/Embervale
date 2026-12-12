@@ -5,11 +5,15 @@ pub const CREAM:u32=0xfff5d8;
 pub const GOLD:u32=0xffd372;
 pub const NIGHT:u32=0x0b1428;
 pub const BLUE:u32=0x1a304b;
-pub struct Ui{font:Font,small:Font,pub s:f32,pub x:f32,pub y:f32,pub sky:Texture2D,pub pics:[Texture2D;4]}
+pub struct Ui{font:Font,small:Font,pub s:f32,pub x:f32,pub y:f32}
 pub fn image(bytes:&[u8])->Texture2D{Texture2D::from_file_with_format(bytes,None)}
 impl Ui{
  pub fn new()->Self{
- Self{font:load_ttf_font_from_bytes(include_bytes!("../assets/jersey.ttf")).unwrap(),small:load_ttf_font_from_bytes(include_bytes!("../assets/nunito.ttf")).unwrap(),s:1.,x:0.,y:0.,sky:image(include_bytes!("../assets/vale.png")),pics:[image(include_bytes!("../assets/hero.png")),image(include_bytes!("../assets/ranger.png")),image(include_bytes!("../assets/mage.png")),image(include_bytes!("../assets/fox.png"))]}
+ let small=load_ttf_font_from_bytes(include_bytes!("../assets/nunito.ttf")).unwrap();
+ let font=std::env::var_os("WINDIR")
+    .and_then(|root|std::fs::read(std::path::PathBuf::from(root).join("Fonts/georgia.ttf")).ok())
+    .and_then(|data|load_ttf_font_from_bytes(&data).ok()).unwrap_or_else(||small.clone());
+ Self{font,small,s:1.,x:0.,y:0.}
  }
  pub fn resize(&mut self){self.s=(screen_width()/1280.).min(screen_height()/720.);self.x=(screen_width()-self.s*1280.)*0.5;self.y=(screen_height()-self.s*720.)*0.5}
  pub fn rect(&self,x:f32,y:f32,w:f32,h:f32,tone:u32){draw_rectangle(self.x+x*self.s,self.y+y*self.s,w*self.s,h*self.s,c(tone))}
@@ -42,8 +46,8 @@ impl Ui{
  self.rect(x+3.,y+2.,w-6.,2.,if base==GOLD{0xfff4b3}else{0x425575})
  }
  pub fn text(&self,msg:&str,x:f32,y:f32,sz:f32,col:u32,center:bool){
- let font=if sz<=19.{&self.small}else{&self.font};
- let size=(sz*self.s).round().max(9.) as u16;
+ let font=if sz<32.{&self.small}else{&self.font};
+ let size=(sz*0.89*self.s).round().max(9.) as u16;
  let dims=measure_text(msg,Some(font),size,1.);
  let x=self.x+self.s*x-if center{dims.width*0.5}else{0.};let y=self.y+y*self.s+dims.offset_y-dims.height*0.5;
  for (offset,color) in [(if sz>=24.{2.}else{1.},0x080f1f),(0.,col)]{
@@ -59,7 +63,7 @@ impl Ui{
  let hover=self.over(x,y,w,h);let a=if hover{y-2.}else{y};
  self.frame(x,a,w,h,if primary{if hover{0xffe693}else{GOLD}}else if hover{0x324d6c}else{BLUE},if primary{0xffef9a}else if hover{GOLD}else{0x7891ae});
  if primary{self.rect(x+2.,a+h-6.,w-4.,4.,0xc7781c)}
- self.label(msg,x+w*0.5,a+h*0.5-1.,(h*0.64).min(36.),if primary{NIGHT}else{CREAM});
+ self.label(msg,x+w*0.5,a+h*0.5-1.,(h*0.54).min(28.),if primary{NIGHT}else{CREAM});
  hover&&is_mouse_button_pressed(MouseButton::Left)
  }
  pub fn icon(&self,kind:usize,x:f32,y:f32,z:f32){
@@ -81,46 +85,66 @@ impl Ui{
  }}
  }
  pub fn menu(&self,name:&str,skin:usize,mode:&mut usize,active:bool)->u8{
- draw_texture_ex(&self.sky,0.,0.,WHITE,DrawTextureParams{dest_size:Some(vec2(screen_width(),screen_height())),..Default::default()});
- draw_rectangle(0.,0.,screen_width(),screen_height(),Color::new(0.01,0.03,0.08,0.07));
- let x=screen_width()*0.55;let y=screen_height()*0.744;let h=self.s*(212.+(get_time() as f32*2.7).sin()*2.5);
- draw_ellipse(x,y,82.*self.s,14.*self.s,0.,Color::new(0.12,0.061,0.07,0.42));
- let pic=&self.pics[skin];let w=h*pic.width()/pic.height();
- draw_texture_ex(pic,x-w*0.5,y-h,WHITE,DrawTextureParams{dest_size:Some(vec2(w,h)),..Default::default()});
- self.frame(42.,38.,66.,63.,0x174480,GOLD);self.icon(0,75.,70.,61.);
- for a in -4..=4{for b in [-4,4]{self.text("Embervale",122.+a as f32,68.+b as f32,80.,NIGHT,false)}}
- self.text("Embervale",122.,68.,80.,GOLD,false);
- self.frame(42.,137.,320.,459.,0x112039,0xe7ad48);
- self.label("Game Modes",202.,170.,34.,GOLD);
- for x in [69.,292.]{self.rect(x,169.,43.,2.,0xcb9344)}
- for x in [50.,350.]{for y in [145.,584.]{self.rect(x,y,5.,5.,GOLD)}}
+ let (w,h)=(screen_width(),screen_height());
+ // Soft edge gradients keep the live 3D preview visible behind the controls.
+ let gradient=|a:Vec2,b:Vec2,delta:Vec2,alpha:f32| {
+     let mut mesh=Mesh{vertices:Vec::new(),indices:Vec::new(),texture:None};
+     for i in 0..=16u16 {
+         let t=i as f32/16.;
+         let tone=Color::new(0.02,0.075,0.11,alpha*(1.-t*t));
+         for p in [a,b] {mesh.vertices.push(Vertex::new2((p+delta*t).extend(0.),Vec2::ZERO,tone))}
+         let j=i*2;
+         if i>0 {mesh.indices.extend_from_slice(&[j-2,j-1,j,j-1,j+1,j]);}
+     }
+     draw_mesh(&mesh);
+ };
+ gradient(Vec2::ZERO,vec2(0.,h),vec2(w*0.51,0.),0.965);
+ gradient(vec2(0.,h),vec2(w,h),vec2(0.,-h*0.26),0.83);
+ let diamond=|x:f32,y:f32,r:f32,col:u32|{
+     let p=vec2(self.x+x*self.s,self.y+y*self.s);
+     let a=Vec2::X*r*self.s;
+     let b=Vec2::Y*r*self.s;
+     draw_triangle(p-a,p-b,p+a,c(col));draw_triangle(p-a,p+b,p+a,c(col));
+ };
+ let action=|msg:&str,x:f32,y:f32,width:f32,height:f32,main:bool| {
+     let hot=active&&self.over(x,y,width,height);
+     let ink=if main{NIGHT}else{CREAM};
+     self.rect(x,y,width,height,if main{if hot{0xffebac}else{0xf4cf84}}else if hot{0x306462}else{0x112e38});
+     let line=if main{0xb68851}else if hot{GOLD}else{0x72908c};
+     self.rect(x,y,width,1.5,line);self.rect(x,y+height-1.5,width,1.5,line);
+     self.label(msg,x+width*0.5,y+height*0.5,if main{25.}else{21.},ink);
+     hot&&is_mouse_button_pressed(MouseButton::Left)
+ };
+ self.text("Embervale",54.,79.,76.,CREAM,false);
+ self.rect(57.,135.,131.,1.4,GOLD);diamond(202.,136.,6.,GOLD);self.rect(216.,135.,131.,1.4,GOLD);
+ self.text("D U E L   M O D E",58.,179.,17.,GOLD,false);
  let mut event=0;
  for k in 0..3{
- let y=201.+k as f32*79.;let on=*mode==k;let hot=self.over(59.,y,286.,67.);
- self.frame(59.,y,286.,67.,if on{0x4c3728}else if hot{0x35557b}else{0x203550},if on{GOLD}else{0x506988});
- self.icon(k,101.,y+34.,55.);
- self.text(MODES[k],144.,y+23.,29.,if on{GOLD}else{CREAM},false);
- self.text(["Sword & bow","Bows only","Swords only"][k],144.,y+48.,15.,0xd7e0ef,false);
- if on{
- let x=self.x+317.*self.s;let dy=self.y+(y+34.)*self.s;
- draw_circle(x,dy,10.*self.s,c(GOLD));
- draw_line(x-5.*self.s,dy,x-1.*self.s,dy+4.*self.s,3.*self.s,c(NIGHT));
- draw_line(x-1.*self.s,dy+4.*self.s,x+6.*self.s,dy-4.*self.s,3.*self.s,c(NIGHT))
+     let y=202.+k as f32*76.;
+     let on=*mode==k;
+     let hot=active&&self.over(56.,y,304.,68.);
+     if on||hot {
+         self.rect(56.,y,304.,68.,if on{0x1f514f}else{0x163944});
+         self.rect(56.,y,3.,68.,GOLD);
+         diamond(335.,y+34.,6.,GOLD);
+     }
+     self.icon(k,94.,y+34.,47.);
+     self.text(MODES[k],133.,y+22.,25.,if on{GOLD}else{CREAM},false);
+     self.text(["Sword and bow","Bows only","Swords only"][k],134.,y+48.,16.,0xc6dfda,false);
+     if hot&&is_mouse_button_pressed(MouseButton::Left){*mode=k}
  }
- if active&&hot&&is_mouse_button_pressed(MouseButton::Left){*mode=k}
- }
- if self.button("Practice vs Bot",59.,445.,286.,60.,true){event=1}
- if self.button("Explore Lobby",59.,523.,286.,49.,false){event=2}
- if self.button("Host Server",849.,37.,154.,48.,false){event=3}
- if self.button("Join Server",1018.,37.,151.,48.,true){event=4}
- if self.button("F11",1183.,37.,65.,48.,false){event=5}
- let px=(x-self.x)/self.s;let py=((y-self.y)/self.s+47.).min(619.);
- if self.button("<",px-156.,py,46.,46.,false){event=6}
- if self.button(name,px-100.,py,200.,46.,false){event=7}
- if self.button(">",px+110.,py,46.,46.,false){event=8}
- self.label(["Sun Knight","Wildwood Ranger","Star Mage","Fox Scout"][skin],px,py+72.,25.,CREAM);
- if self.button("Controls",1094.,645.,145.,44.,false){event=9}
- if self.button("Quit",43.,645.,93.,44.,false){event=10}
+ if action("Practice vs Bot",56.,459.,304.,55.,true){event=1}
+ if action("Explore Lobby",56.,526.,304.,49.,false){event=2}
+ if action("Host Server",841.,34.,156.,46.,false){event=3}
+ if action("Join Server",1008.,34.,156.,46.,false){event=4}
+ if action("F11",1175.,34.,62.,46.,false){event=5}
+ let px=706.;
+ if action("<",px-158.,588.,46.,46.,false){event=6}
+ if action(name,px-102.,588.,204.,46.,false){event=7}
+ if action(">",px+112.,588.,46.,46.,false){event=8}
+ self.label(["Sun Knight","Wildwood Ranger","Star Mage","Fox Scout"][skin],px,662.,23.,CREAM);
+ if action("Controls",1092.,634.,145.,43.,false){event=9}
+ if action("Quit",56.,634.,97.,43.,false){event=10}
  if active{event}else{0}
  }
 }

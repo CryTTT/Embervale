@@ -1,3 +1,4 @@
+mod sky;
 use macroquad::prelude::*;
 use crate::game::*;
 use std::collections::HashMap;
@@ -33,6 +34,16 @@ const MAX_BATCH_INDICES:usize=4960;
 // Pre-normalized directional sun & specular half-vector
 const SUN_DIR:Vec3=Vec3::new(-0.46976,0.81959,-0.32983);
 const SPEC_DIR:Vec3=Vec3::new(-0.62344,0.74411,0.24133);
+const TOWERS:[ (f32,f32,f32,f32,u32); 8 ]=[
+   (-6.2,13.6,1.55,6.4,0x236bcb),
+   ( 6.2,13.6,1.32,4.8,0x2b75d4),
+   (-6.2,-13.6,1.38,5.1,0x236bcb),
+   ( 6.2,-13.6,1.60,6.8,0x1f5eb5),
+   (13.6,-6.2,1.45,5.6,0x236bcb),
+   (13.6, 6.2,1.28,4.6,0x2b75d4),
+   (-13.6,-6.2,1.34,5.0,0x236bcb),
+   (-13.6, 6.2,1.52,6.1,0x1f5eb5),
+  ];
 const SHADOW_RING:[(f32,f32);12]=[
  (1.0,0.0),(0.8660254,0.5),(0.5,0.8660254),(0.0,1.0),
  (-0.5,0.8660254),(-0.8660254,0.5),(-1.0,0.0),(-0.8660254,-0.5),
@@ -120,7 +131,7 @@ pub struct Graphics{
  batches:Vec<Mesh>,
  active_batches:usize,
  static_world:Vec<StaticBatch>,
- sky:Mesh,
+ sky:sky::Sky,
  floor:Mesh,
  anims:HashMap<u32,AnimState>,
  last_time:f32,
@@ -136,19 +147,34 @@ fn quad(m:&mut Mesh,p:[Vec3;4],uv:[Vec2;4],c:Color){
  for v in [0,1,2,0,2,3]{m.indices.push(start+v)}
 }
 impl Graphics{
- pub fn new(bg:Texture2D,ground:Texture2D)->Self{
+ pub fn new(ground:Texture2D)->Self{
  macro_rules! part{($n:literal)=>{parse(include_str!(concat!("../models/",$n,".obj")))}}
  let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("helm"),part!("tunic"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("hood"),part!("shield"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny")];
- let mut sky=blank();sky.texture=Some(bg);
- for i in 0..96{
- let a=i as f32/96.;let b=(i+1) as f32/96.;let x=forward(a*TAU)*72.;let z=forward(b*TAU)*72.;
- let u=|v:f32|((v*4.+0.62).rem_euclid(2.)-1.).abs();
- quad(&mut sky,[x-Y*51.,z-Y*51.,z+Y*53.,x+Y*53.],[vec2(u(a),0.84),vec2(u(b),0.84),vec2(u(b),0.),vec2(u(a),0.)],WHITE);
- quad(&mut sky,[x+Y*53.,z+Y*53.,z+Y*100.,x+Y*100.],[vec2(u(a),0.),vec2(u(b),0.),vec2(u(b),0.001),vec2(u(a),0.001)],WHITE);
- for v in sky.vertices.iter_mut().rev().take(2){v.color[3]=0}
- }
+ let sky=sky::Sky::new();
  let mut floor=blank();floor.texture=Some(ground);
- quad(&mut floor,[vec3(-13.,0.,-13.),vec3(13.,0.,-13.),vec3(13.,0.,13.),vec3(-13.,0.,13.)],[Vec2::ZERO,Vec2::X,Vec2::ONE,Vec2::Y],WHITE);
+ // Bake the cool cast shadows from the walls and spires into the courtyard mesh.
+ const GRID:u16=28;
+ for j in 0..=GRID {
+     for i in 0..=GRID {
+         let uv=vec2(i as f32,j as f32)/GRID as f32;
+         let xz=uv*26.-13.;
+         let mut shade=((xz.abs().max_element()-8.9)*0.6).clamp(0.,1.)*0.62;
+         let light=vec2(0.55,1.);
+         for &(x,z,r,h,_) in &TOWERS {
+             let offset=xz-vec2(x,z);
+             let height=(offset.dot(light)/light.length_squared()).clamp(0.,1.68*h);
+             let width=r*(1.-((height/h-1.)*1.45).clamp(0.,0.99));
+             shade=shade.max(((width+0.65-(offset-light*height).length())/1.05).clamp(0.,1.));
+         }
+         let tint=Color::new(0.97-0.38*shade,0.955-0.27*shade,0.99-0.12*shade,1.);
+         floor.vertices.push(Vertex::new2(vec3(xz.x,0.,xz.y),uv,tint));
+         if i<GRID && j<GRID {
+             let k=j*(GRID+1)+i;
+             let l=k+GRID+1;
+             floor.indices.extend_from_slice(&[k,k+1,l+1,k,l+1,l]);
+         }
+     }
+ }
  let bench_on=std::env::var_os("EMBER_BENCH").is_some();
  let mut s=Self{parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
  s.terrain();s.flush_static();s.building=false;s.begin_batches();s
@@ -187,13 +213,15 @@ impl Graphics{
  }
  #[inline]
  fn lit_color(world_pos:Vec3,normal:Vec3,tint:Color,tone:u32,haze_on:bool)->Color{
-  let sun_lit=((normal.dot(SUN_DIR)+0.25)*0.8).clamp(0.,1.);
+  let ndl=normal.dot(SUN_DIR);
+  let band=((ndl+0.11)/0.23).clamp(0.,1.);
+  let sun_lit=0.56*band*band*(3.-2.*band)+0.44*ndl.max(0.);
   let hemi=0.5+0.5*normal.y;
   let bounce=(-normal.y).max(0.)*0.12;
   let mut c=Color::new(
-   (tint.r*(0.56+0.48*sun_lit+0.12*hemi+bounce)).min(1.),
-   (tint.g*(0.58+0.44*sun_lit+0.15*hemi+bounce*0.9)).min(1.),
-   (tint.b*(0.66+0.36*sun_lit+0.22*hemi+bounce*0.7)).min(1.),
+   (tint.r*(0.52+0.55*sun_lit+0.11*hemi+bounce)).min(1.),
+   (tint.g*(0.56+0.49*sun_lit+0.12*hemi+bounce*0.9)).min(1.),
+   (tint.b*(0.69+0.29*sun_lit+0.15*hemi+bounce*0.7)).min(1.),
    tint.a
   );
   if tone==SILVER||tone==GOLD{
@@ -206,8 +234,8 @@ impl Graphics{
    let dist_sq=world_pos.x*world_pos.x+world_pos.z*world_pos.z;
    if dist_sq>225.{
     let dist=dist_sq.sqrt();
-    let haze=((dist-15.)/54.).clamp(0.,0.56);
-    let sky_haze=color(0x8cd3f5);
+    let haze=((dist-11.)/53.).clamp(0.,0.68);
+    let sky_haze=color(0xb4d9ec);
     c.r+=(sky_haze.r-c.r)*haze;
     c.g+=(sky_haze.g-c.g)*haze;
     c.b+=(sky_haze.b-c.b)*haze;
@@ -404,23 +432,51 @@ impl Graphics{
    self.flush_static();
   }
 
+  // Two uneven ridgelines give the distant horizon depth as the camera moves.
+  for layer in 0..2 {
+   let radius=if layer==0{102.}else{74.};
+   let point=|i:usize| {
+    let a=(i%192) as f32*TAU/192.;
+    let k=a+layer as f32*2.17;
+    let ridge=1.-(k*6.+(k*3.).cos()).sin().abs();
+    let h=if layer==0{15.+ridge*17.}else{7.+ridge*8.};
+    forward(a)*(radius+4.*(k*17.).sin())+Y*(h+2.*(k*13.).sin()+1.3*(k*37.).sin())
+   };
+   for i in 0..192{
+    let a=point(i);
+    let b=point(i+1);
+    let slope=(b.y-a.y).clamp(-2.,2.);
+    let tone=match (layer,slope>0.) {
+     (0,true)=>0xb6ccdf,(0,false)=>0x91b3d4,
+     (_,true)=>0x83abc2,_=>0x7198b2
+    };
+    let bi=self.ensure_batch(8,12);
+    let mesh=&mut self.batches[bi];
+    let foot=|p:Vec3|vec3(p.x*0.86,-2.,p.z*0.86);
+    let line=|p:Vec3|if layer==0{p.lerp(foot(p),((p.y-20.)*0.017).clamp(0.,0.25))}else{p};
+    quad(mesh,[foot(a),foot(b),line(b),line(a)],[Vec2::ZERO;4],color(tone));
+    for v in mesh.vertices.iter_mut().rev().skip(2).take(2){v.color=color(0xc5dfeb).into()}
+    if layer==0 && a.y.max(b.y)>20. {
+     quad(mesh,[line(a),line(b),b,a],[Vec2::ZERO;4],color(if slope>0.{0xfff4e1}else{0xd7e8f8}));
+    }
+    if i%48==47{self.flush_static()}
+   }
+  }
+
   // 3. Varied castle towers (grouped into 4 quadrants for tight batching + culling)
-  let towers:[ (f32,f32,f32,f32,u32); 8 ]=[
-   (-6.2,13.6,1.55,6.4,0x236bcb),
-   ( 6.2,13.6,1.32,4.8,0x2b75d4),
-   (-6.2,-13.6,1.38,5.1,0x236bcb),
-   ( 6.2,-13.6,1.60,6.8,0x1f5eb5),
-   (13.6,-6.2,1.45,5.6,0x236bcb),
-   (13.6, 6.2,1.28,4.6,0x2b75d4),
-   (-13.6,-6.2,1.34,5.0,0x236bcb),
-   (-13.6, 6.2,1.52,6.1,0x1f5eb5),
-  ];
-  for (idx,(x,z,rad,ht,roof_col)) in towers.iter().copied().enumerate(){
+  for (idx,(x,z,rad,ht,roof_col)) in TOWERS.iter().copied().enumerate(){
    let p=vec3(x,-0.4,z);
    self.add(COLUMN,p,vec3(rad*1.12,0.75,rad*1.12),I,0xbba282);
    self.add(TOWER,p+Y*0.35,vec3(rad,ht,rad),I,0xf2d3a3);
+   self.add(RING,p+Y*(ht*0.71+0.35),vec3(rad*0.82,0.74,rad*0.82),I,0xad7962);
+   self.add(RING,p+Y*(ht*0.94+0.35),vec3(rad*0.95,0.94,rad*0.95),I,0xf7e2bd);
+   self.add(RING,p+Y*(ht+0.26),vec3(rad*1.035,1.05,rad*1.035),I,0x374f7b);
    self.add(ROOF,p+Y*(ht+0.25),vec3(rad*1.18,ht*0.68,rad*1.18),I,roof_col);
    let tip_y=ht+0.25+ht*0.68;
+   for (height,radius) in [(0.16,0.84),(0.40,0.55),(0.64,0.31)] {
+    self.add(RING,p+Y*(ht+0.25+ht*0.68*height),vec3(rad*radius,0.52,rad*radius),I,0x344e77);
+   }
+   self.add(RING,p+Y*(tip_y-ht*0.105),vec3(rad*0.21,0.58,rad*0.21),I,GOLD);
    self.ball_lod(p+Y*tip_y,Vec3::splat(0.22),GOLD);
    self.rod(p+Y*tip_y,p+Y*(tip_y+1.25),0.04,GOLD);
    for j in 0..12{
@@ -439,17 +495,32 @@ impl Graphics{
     if i%3==0{
      let s=2.1+((i as f32)*2.3).cos().abs()*1.2;
      let tilt=Quat::from_rotation_z(((i as f32)*3.1).sin()*0.06);
-     self.add(TREE,p,vec3(s,s*3.1,s),tilt,[0x24705a,0x1d614d,0x2d7d59][i%3]);
+     self.rod(p,p+Y*2.,0.23,0x644536);
+     self.add(TREE,p+Y*1.25,vec3(s,s*2.75,s),tilt,0x235f50);
+     for k in 0..8 {
+         let ang=k as f32*2.4;
+         let level=k as f32/9.;
+         let sz=s*(1.-level*0.58);
+         let branch=p+Y*(1.2+level*s*2.05)+forward(ang)*(sz*0.60);
+         self.add(TREE,branch,vec3(sz*0.54,sz*0.98,sz*0.54),
+             Quat::from_rotation_y(-ang)*Quat::from_rotation_x(-0.23),[0x327c57,0x468758,0x3b7550][k%3]);
+     }
     }else{
      let ht=3.6+((i as f32)*1.9).cos()*1.3;
      let lean=forward(ang+1.2)*0.35;
      self.rod(p,p+Y*ht+lean,0.30,0x734028);
-     let greens=[0x237d48,0x6db334,0x499c38,0x8ec43b,0x2f7539,0x589c2b];
+     let greens=[0x296956,0x8fb84e,0x518e47,0xb6cc63,0x398361,0x65a349];
      for j in 0..7{
       let u=j as f32*1.68+i as f32;
       let r_can=if j==6{0.}else{1.15};
       let y_can=if j==6{ht+1.35}else{ht+u.cos()*0.45+0.4};
-      self.ball_lod(p+lean+forward(u)*r_can+Y*y_can,vec3(1.68,1.38,1.68),greens[(i+j)%6]);
+      let crown=p+lean+forward(u)*r_can+Y*y_can;
+      self.rod(p+Y*(ht*0.54),crown,0.13,0x734028);
+      self.ball_lod(crown,vec3(1.56,1.22,1.56),greens[(i+j)%6]);
+      for n in 0..3 {
+          let leaf=crown+forward(u+n as f32*2.1)*1.07+Y*(0.42+0.4*(u+n as f32).sin());
+          self.ball_tiny(leaf,vec3(0.94,0.62,0.86),greens[(i+j+n+1)%6]);
+      }
      }
     }
     if i%2==0{
@@ -533,9 +604,10 @@ impl Graphics{
   let move_dir=if horiz_speed>0.08{local_v/horiz_speed}else{vec2(0.,-1.)};
 
   // Natural idle breathing (phased per character) & subtle weight shift
-  let breath_phase=t*2.35+(p.id as f32*1.73);
+  let phase_id=(p.id%257) as f32;
+  let breath_phase=t*2.35+phase_id*1.73;
   let breath=breath_phase.sin();
-  let idle_sway=(t*1.05+(p.id as f32*2.17)).sin()*0.012*(1.-move_blend)*ground_blend;
+  let idle_sway=(t*1.05+(phase_id*2.17)).sin()*0.012*(1.-move_blend)*ground_blend;
 
   // Double-bounce locomotion rise + breathing + landing squash
   let double_bounce=(anim.stride_phase*2.).cos().abs();
@@ -572,6 +644,7 @@ impl Graphics{
    let shin_col=if skin==0{SILVER}else{TAN};
    self.rod(hip,knee,0.11,leg_col);self.rod(knee,foot,0.109,shin_col);
    self.ball_lod(knee,vec3(0.116,0.122,0.118),body);
+   self.add(GEM,knee+r*vec3(0.,0.,-0.109),vec3(0.047,0.067,0.024),r,GOLD);
    let boot_col=if skin==0{0x384664}else if skin==2{0x44226e}else{0x5c342b};
    let foot_pitch=if phase<PI&&anim.air_blend<0.5{phase.sin()*0.25*move_blend}else{0.};
    let foot_rot=r*Quat::from_rotation_x(foot_pitch);
@@ -652,6 +725,18 @@ impl Graphics{
    self.ball_tiny(t_pt(side*0.255,0.77,0.02),vec3(0.07,0.085,0.095),if skin==0{0x5c342b}else{0x734028});
   }
 
+  // Contrasting woven hem and embroidery follow the torso rather than the legs.
+  let edging=[0xffcd65,0xa3de90,0x8eeadf,0xffdfa2][skin];
+  self.add(RING,t_pt(0.,0.552,0.),vec3(0.31,0.21,0.231),torso_rot,edging);
+  for side in [-1.,1.] {
+      let clasp=t_pt(0.,0.93,-0.249);
+      let seam=t_pt(0.225*side,1.123,-0.168);
+      self.rod(clasp,seam,0.017,edging);
+      self.add(GEM,t_pt(0.164*side,0.66,-0.21),vec3(0.033,0.069,0.024),torso_rot,edging);
+  }
+  self.add(GEM,t_pt(0.,0.953,-0.258),vec3(0.072,0.105,0.035),torso_rot,GOLD);
+  self.add(GEM,t_pt(0.,0.953,-0.28),vec3(0.042,0.068,0.026),torso_rot,0x47eaff);
+
   // Smooth procedural 5-row flowing cape with inertia, wind wave, and vertical billow
   let cape_anchor=t_pt(0.,1.12,0.19);
   let billow=(-p.vel.y*0.055).clamp(-0.2,0.52)+anim.land_squash*0.75;
@@ -662,7 +747,7 @@ impl Graphics{
   let mut clasp_rot=torso_rot;
   for seg in 0..5{
    let u=seg as f32;
-   let wave=(t*(4.2+4.8*run_blend)-u*1.05+p.id as f32*0.9).sin()*(0.035+0.085*move_blend+0.05*anim.air_blend);
+   let wave=(t*(4.2+4.8*run_blend)-u*1.05+phase_id*0.9).sin()*(0.035+0.085*move_blend+0.05*anim.air_blend);
    let sway_x=anim.cape_lag.x*(0.35+0.3*u)+(t*3.1-u*0.8).cos()*0.018*(1.+move_blend);
    let pitch=-(base_flare*(0.55+0.14*u)+wave).clamp(-0.15,1.18);
    let seg_rot=torso_rot*Quat::from_rotation_x(pitch)*Quat::from_rotation_z(sway_x);
@@ -682,10 +767,14 @@ impl Graphics{
   self.add(BALL,head(0.,-0.042,-0.208),vec3(0.293,0.206,0.174),head_rot,[0x12142a,0xb76843,0x16102d,0xffe2bb][skin]);
   for k in [-1.,1.]{
    self.add(ORB_TINY,head(k*0.105,-0.04,-0.373),vec3(0.031,0.074,0.015),head_rot,[0x43eaff,0xffdb61,0x65ffdc,INK][skin]);
+   self.ball_tiny(head(k*0.106+0.008,-0.008,-0.385),Vec3::splat(0.012),SNOW);
+   if skin==1 {
+       self.add(ORB_LOD,head(k*0.232,0.003,-0.242),vec3(0.052,0.163,0.063),head_rot*Quat::from_rotation_z(-k*0.21),0x673923);
+   }
    if skin==3{
     // Sculpted rounded fox ears with cream inner ear
     let ear_rot=head_rot*Quat::from_rotation_z(-k*0.36)*Quat::from_rotation_x(0.12);
-    self.add(EAR,head(0.21*k,0.14,0.02),vec3(0.22,0.34,0.22),ear_rot,body);
+    self.add(EAR,head(0.21*k,0.14,0.02),vec3(0.28,0.42,0.26),ear_rot,body);
     self.add(EAR,head(0.21*k,0.135,-0.015),vec3(0.13,0.23,0.12),ear_rot,SNOW);
    }else if skin==1{
     // Elfin ears under the hood
@@ -739,19 +828,37 @@ impl Graphics{
   if !own&&p.flash>0.29{for k in 0..10{let f=k as f32;let d=(0.5-p.flash)*4.;self.ball_tiny(o(f.sin()*d,1.2+f.cos()*d,(f*2.).cos()*d),Vec3::splat(0.04),if p.crit{GOLD}else{SNOW})}}
  }
 
+ pub fn showcase(&mut self,skin:usize,mode:usize,time:f32){
+     let mut hero=Hero::new(0,String::new(),skin);
+     hero.pos=Vec3::ZERO;
+     hero.yaw=PI-0.34+0.15*(time*0.54).sin();
+     hero.pitch=-0.02;
+     hero.gear[0]=if mode==1{2}else{1};
+     let scene=World{p:vec![hero.clone()],..Default::default()};
+     self.render(&scene,&hero,3,time,0.);
+ }
+
  pub fn render(&mut self,w:&World,me:&Hero,view:u8,time:f32,extra:f32)->Camera3D{
  let f=look(me.yaw,me.pitch);let right=forward(me.yaw+PI*0.5);let up=right.cross(f);
  let sway=me.gait.sin()*(me.vel.xz().length()/5.).min(1.);
  let eye=me.eye()+Y*(sway*0.013);
  let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:(68.+extra).to_radians(),z_far:150.,z_near:0.025,..Default::default()};
- if view!=0{
+ if view==3{
+     let ratio=screen_width()/screen_height().max(1.);
+     let arm=5.05*(1.7778/ratio).max(1.);
+     let offset=-0.32;
+     cam.position=vec3(offset,1.36,arm);
+     cam.target=vec3(offset,1.02,0.);
+     cam.fovy=41.0f32.to_radians();
+ }else if view!=0{
  let back=if view==1{-1.}else{1.};
  let mut arm=f*back*4.75+Y*0.94+right*0.78;
  for j in [0,2]{if (eye[j]+arm[j]).abs()>10.05{arm*=((10.05*arm[j].signum()-eye[j])/arm[j]).clamp(0.15,1.)}}
  cam.position=eye+arm;cam.position.y=cam.position.y.max(0.32);
  cam.target=if view==1{eye+f*if me.weapon()==2{9.}else{3.}}else{eye-Y*0.38};
  }
- set_camera(&cam);draw_mesh(&self.sky);draw_mesh(&self.floor);
+ self.sky.draw(&cam,time);
+ set_camera(&cam);draw_mesh(&self.floor);
  let cam_dir=(cam.target-cam.position).normalize_or_zero();
  let aspect=screen_width()/screen_height().max(1.);
  let half_diag=((cam.fovy*0.5).tan()*(1.+aspect*aspect).sqrt()).atan()+0.12;
@@ -772,19 +879,23 @@ impl Graphics{
  let dt=if self.last_time>0.{(time-self.last_time).clamp(0.0005,0.05)}else{1./60.};
  self.last_time=time;
  // Animated courtyard banners, swaying blossoms, lantern flames & atmospheric motes
- for (bx,bz,rot_y,col) in [(-6.2,13.6,0.,0x2051bc),(6.2,-13.6,PI,0x2051bc),(13.6,-6.2,-PI*0.5,0xc12e38),(-13.6,6.2,PI*0.5,0x08744f)]{
-  let base_rot=Quat::from_rotation_y(rot_y);
-  let anchor=vec3(bx,4.5,bz)+base_rot*vec3(0.,0.,-1.85);
+ for (i,&(bx,bz,rad,ht,_)) in TOWERS.iter().enumerate(){
+  let base_rot=Quat::from_rotation_y((-bx).atan2(-bz)+PI);
+  let col=[0x166e83,0x274996,0xa83241,0x164c8a][i%4];
+  let anchor=vec3(bx,ht*0.69,bz)+base_rot*vec3(0.,0.,-rad*0.96);
+  let bar=base_rot*Vec3::X*0.53;
+  self.rod(anchor-bar,anchor+bar,0.035,GOLD);
   let mut bpos=anchor;
   let mut rows=[(anchor,base_rot,0.28);5];
   for seg in 0..5{
    let u=seg as f32;
    let wave=(time*2.6-u*0.85+bx).sin()*0.14;
    let srot=base_rot*Quat::from_rotation_x(-0.08-wave);
-   rows[seg]=(bpos,srot,0.28-0.02*u);
+   rows[seg]=(bpos,srot,if seg==4{0.01}else{0.41});
    bpos+=srot*vec3(0.,-0.42,0.);
   }
   self.cape(rows,col);
+  self.add(GEM,rows[1].0+base_rot*vec3(0.,-0.15,-0.045),vec3(0.175,0.31,0.05),base_rot,GOLD);
  }
  for i in 0..20{
   let side=i/5;let k=(i%5) as f32*2.-4.;
@@ -812,6 +923,11 @@ impl Graphics{
   anim.step(p,dt);
   let shadow_scale=(1.-p.pos.y*0.14).clamp(0.45,1.);
   let shadow_alpha=(0.38-p.pos.y*0.08).clamp(0.12,0.38);
+  let base=vec3(p.pos.x,0.013,p.pos.z);
+  for i in 1..=5 {
+      let t=i as f32/5.;
+      self.soft_shadow(base+vec3(0.55,0.,1.)*(p.pos.y+t*1.72),0.46*shadow_scale,0.49*shadow_scale,shadow_alpha*0.73);
+  }
   self.soft_shadow(vec3(p.pos.x,0.012,p.pos.z),0.56*shadow_scale,0.44*shadow_scale,shadow_alpha);
   if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){self.hero(p,&anim,time,p.id==me.id)}
   self.anims.insert(p.id,anim);
