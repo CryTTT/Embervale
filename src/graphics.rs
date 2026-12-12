@@ -22,7 +22,7 @@ fn parse(data:&str)->Shape{
  for v in &mut points{v.1=v.1.normalize_or_zero()}
  Shape{points,faces}
 }
-const BALL:usize=0;const CAP:usize=1;const RING:usize=2;const HELM:usize=3;const TUNIC:usize=4;const TOWER:usize=5;const ROOF:usize=6;const HAT:usize=7;const TREE:usize=8;const BLADE:usize=9;const COLUMN:usize=10;const GEM:usize=11;
+const BALL:usize=0;const CAP:usize=1;const RING:usize=2;const HELM:usize=3;const TUNIC:usize=4;const TOWER:usize=5;const ROOF:usize=6;const HAT:usize=7;const TREE:usize=8;const BLADE:usize=9;const COLUMN:usize=10;const GEM:usize=11;const PAULDRON:usize=12;const EAR:usize=13;const HOOD:usize=14;const SHIELD:usize=15;const QUIVER:usize=16;
 const GOLD:u32=0xffbf38;const SILVER:u32=0xc5ddfc;const INK:u32=0x201a37;const TAN:u32=0x975536;const SNOW:u32=0xfff1c7;
 const I:Quat=Quat::IDENTITY;
 const Y:Vec3=Vec3::Y;
@@ -89,7 +89,7 @@ fn quad(m:&mut Mesh,p:[Vec3;4],uv:[Vec2;4],c:Color){
 impl Graphics{
  pub fn new(bg:Texture2D,ground:Texture2D)->Self{
  macro_rules! part{($n:literal)=>{parse(include_str!(concat!("../models/",$n,".obj")))}}
- let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("helm"),part!("tunic"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem")];
+ let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("helm"),part!("tunic"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("hood"),part!("shield"),part!("quiver")];
  let mut sky=blank();sky.texture=Some(bg);
  for i in 0..96{
  let a=i as f32/96.;let b=(i+1) as f32/96.;let x=forward(a*TAU)*72.;let z=forward(b*TAU)*72.;
@@ -201,8 +201,21 @@ impl Graphics{
  self.rod(prev,next,(0.041-0.019*a)*scale,if j==2||j>8{GOLD}else{TAN});prev=next}
  self.rod(prev,pt(0.,0.,0.27+pull*0.44),0.006*scale,SNOW);
  }
- if pull>0.{self.rod(pt(0.,0.,-0.48+pull*0.4),pt(0.,0.,0.27+pull*0.44),0.015*scale,TAN)}
+ if pull>0.{
+  let pt_arrow=pt(0.,0.,-0.48+pull*0.4);
+  let tip_arrow=pt(0.,0.,0.27+pull*0.44);
+  self.rod(pt_arrow,tip_arrow,0.015*scale,TAN);
+  self.add(GEM,pt_arrow,Vec3::splat(0.032*scale),rot*Quat::from_rotation_x(PI*0.5),SILVER);
+  self.ball(tip_arrow,Vec3::splat(0.036*scale),0xf32641);
  }
+ }
+ }
+ fn shield(&mut self,at:Vec3,rot:Quat,cloth:u32,scale:f32){
+  let s=Vec3::splat(scale);
+  self.add(SHIELD,at+rot*vec3(0.,-0.25*scale,0.),vec3(0.32,0.52,0.32)*s,rot,cloth);
+  self.add(SHIELD,at+rot*vec3(0.,-0.22*scale,0.01*scale),vec3(0.35,0.46,0.28)*s,rot,GOLD);
+  self.ball(at+rot*vec3(0.,-0.02*scale,-0.045*scale),Vec3::splat(0.068*scale),GOLD);
+  self.ball(at+rot*vec3(0.,-0.02*scale,-0.072*scale),Vec3::splat(0.036*scale),0x0e9df4);
  }
  fn hero(&mut self,p:&Hero,anim:&AnimState,t:f32,own:bool){
   let r=Quat::from_rotation_y(-p.yaw);
@@ -269,10 +282,15 @@ impl Graphics{
    let hip=o(0.13*side,0.62,0.);
    let knee_bend=0.09+0.08*lift*move_blend+anim.land_squash*0.55+anim.air_blend*(if side>0.{0.14}else{0.05});
    let knee=(foot+hip)*0.5+r*vec3(0.015*side*anim.land_squash,0.02*anim.land_squash,-knee_bend);
-   self.rod(hip,knee,0.11,INK);self.rod(knee,foot,0.109,TAN);
-   self.ball(knee,vec3(0.113,0.119,0.116),body);
+   let leg_col=if skin==0{0x3c4d6d}else if skin==2{0x2b1d47}else{INK};
+   let shin_col=if skin==0{SILVER}else{TAN};
+   self.rod(hip,knee,0.11,leg_col);self.rod(knee,foot,0.109,shin_col);
+   self.ball(knee,vec3(0.116,0.122,0.118),body);
+   let boot_col=if skin==0{0x384664}else if skin==2{0x44226e}else{0x5c342b};
    let foot_pitch=if phase<PI&&anim.air_blend<0.5{phase.sin()*0.25*move_blend}else{0.};
-   self.add(BALL,foot+r*vec3(0.,0.,-0.065),vec3(0.134,0.118,0.209),r*Quat::from_rotation_x(foot_pitch),0x5c342b);
+   let foot_rot=r*Quat::from_rotation_x(foot_pitch);
+   self.add(CAP,foot+r*vec3(0.,0.06,0.),vec3(0.122,0.085,0.122),r,if skin==0{GOLD}else{0x734028});
+   self.add(BALL,foot+r*vec3(0.,0.,-0.065),vec3(0.138,0.12,0.215),foot_rot,boot_col);
 
    // Contralateral arm swing: left arm swings opposite to left leg
    let arm_phase=(anim.stride_phase+if side>0.{PI}else{0.}).rem_euclid(TAU);
@@ -280,7 +298,7 @@ impl Graphics{
    let shoulder=t_pt(side*0.304,1.105+0.012*breath,0.);
    let wrist=if side>0.&&p.weapon()!=0{
     if p.blocking{
-     t_pt(0.16,0.96,-0.34)
+     t_pt(0.18,0.96,-0.32)
     }else if p.charge>0.{
      t_pt(0.32,0.98,-0.30-p.charge*0.22)
     }else if p.attack>0.{
@@ -288,6 +306,8 @@ impl Graphics{
     }else{
      t_pt(0.39,0.83+0.02*breath+0.05*arm_arc*ground_blend,-0.28+0.09*arm_arc*ground_blend)
     }
+   }else if side<0.&&p.blocking&&p.weapon()==1{
+    t_pt(-0.18,0.98,-0.34)
    }else{
     let air_arm_y=0.14*anim.air_blend;
     let air_arm_x=0.08*anim.air_blend;
@@ -300,16 +320,51 @@ impl Graphics{
    let elbow_back=0.085+0.06*run_blend*move_blend;
    let elbow=(shoulder+wrist)*0.5+torso_rot*vec3(side*0.075,-0.04,elbow_back);
    self.rod(shoulder,elbow,0.10,cloth);self.rod(elbow,wrist,0.09,body);
-   self.ball(shoulder,vec3(0.156,0.138,0.174),body);
-   self.ball(wrist,Vec3::splat(0.117),TAN);
+   // Layered shoulder pauldron/mantle per hero
+   let pauldron_col=match skin{0=>SILVER,1=>0x1d7042,2=>0x4a1d8c,_=>0xd94338};
+   let pauldron_rot=torso_rot*Quat::from_rotation_z(-side*0.32);
+   self.add(PAULDRON,shoulder+torso_rot*vec3(side*0.03,-0.06,0.),vec3(0.19,0.20,0.20),pauldron_rot,pauldron_col);
+   if skin==0||skin==2{
+    self.add(RING,shoulder+torso_rot*vec3(side*0.03,-0.02,0.),vec3(0.165,0.22,0.165),pauldron_rot,GOLD);
+   }
+   // Wrist gauntlet/cuff & hand
+   let cuff_pos=elbow.lerp(wrist,0.72);
+   self.add(CAP,cuff_pos,vec3(0.105,0.085,0.105),Quat::from_rotation_arc(Y,(wrist-elbow).normalize_or_zero()),if skin==0{GOLD}else{TAN});
+   self.ball(wrist,Vec3::splat(0.115),if skin==0{SILVER}else if skin==3{SNOW}else{TAN});
+   if side<0.&&p.blocking&&p.weapon()==1{
+    self.shield(wrist+torso_rot*vec3(-0.04,0.04,-0.08),torso_rot*Quat::from_rotation_y(0.25),cloth,1.0);
+   }
    if side>0.{hand=wrist}
   }
 
-  // Torso with subtle breathing expansion
+  // Torso with subtle breathing expansion, belt, buckle & side pouches
   let chest_scale=1.+0.018*breath;
   self.add(TUNIC,t_pt(0.,0.51,0.),vec3(0.325*chest_scale,0.73,0.237*chest_scale),torso_rot,cloth);
-  self.add(CAP,t_pt(0.,0.805,0.),vec3(0.266,0.115,0.218),torso_rot,TAN);
-  self.ball(t_pt(0.,0.804,-0.217),Vec3::splat(0.079),GOLD);
+  if skin==0{
+   // Sun Knight chestplate & gold trim
+   self.add(PAULDRON,t_pt(0.,0.86,-0.03),vec3(0.31*chest_scale,0.34,0.24*chest_scale),torso_rot*Quat::from_rotation_x(0.08),SILVER);
+   self.ball(t_pt(0.,1.02,-0.22),Vec3::splat(0.055),GOLD);
+  }else if skin==1{
+   // Wildwood Ranger leather quiver & arrows on back
+   let q_rot=torso_rot*Quat::from_rotation_z(-0.42)*Quat::from_rotation_x(0.22);
+   self.add(QUIVER,t_pt(-0.06,0.82,0.22),vec3(0.095,0.44,0.095),q_rot,TAN);
+   for f in [-0.03,0.,0.03]{
+    let tip=t_pt(-0.06,0.82,0.22)+q_rot*vec3(f,0.52,0.);
+    self.rod(t_pt(-0.06,0.82,0.22)+q_rot*vec3(f,0.36,0.),tip,0.014,SNOW);
+    self.ball(tip,Vec3::splat(0.032),0xf89e31);
+   }
+  }else if skin==2{
+   // Star Mage celestial chest amulet
+   self.add(GEM,t_pt(0.,1.04,-0.225),vec3(0.065,0.11,0.045),torso_rot,0x47eaff);
+  }else if skin==3{
+   // Fox Scout cream fur chest ruff
+   self.add(PAULDRON,t_pt(0.,0.95,-0.04),vec3(0.27*chest_scale,0.24,0.23*chest_scale),torso_rot,SNOW);
+  }
+  self.add(CAP,t_pt(0.,0.805,0.),vec3(0.272*chest_scale,0.115,0.224*chest_scale),torso_rot,if skin==2{0x361568}else{TAN});
+  self.add(GEM,t_pt(0.,0.804,-0.225),vec3(0.072,0.072,0.045),torso_rot,GOLD);
+  for side in [-1.,1.]{
+   self.ball(t_pt(side*0.255,0.77,0.02),vec3(0.07,0.085,0.095),if skin==0{0x5c342b}else{0x734028});
+  }
 
   // Smooth procedural 5-row flowing cape with inertia, wind wave, and vertical billow
   let cape_anchor=t_pt(0.,1.12,0.19);
@@ -330,9 +385,9 @@ impl Graphics{
    cape_pos+=seg_rot*vec3(0.,-0.165,0.);
   }
   self.cape(cape_rows,cloth);
-  self.add(GEM,clasp_pos,vec3(0.092,0.20,0.05),clasp_rot,GOLD);
+  self.add(GEM,clasp_pos,vec3(0.092,0.20,0.05),clasp_rot,if skin==2{0x47eaff}else{GOLD});
 
-  self.add(RING,t_pt(0.,1.224,0.),vec3(0.286,0.79,0.244),torso_rot,cloth);
+  self.add(RING,t_pt(0.,1.224,0.),vec3(0.286,0.79,0.244),torso_rot,if skin==0{GOLD}else{cloth});
   self.ball(t_pt(0.,1.18,-0.256),Vec3::splat(0.069),GOLD);
 
   let head_rot=r*Quat::from_rotation_y(torso_twist*0.35)*Quat::from_rotation_x(p.pitch*0.63-fwd_lean*0.35);
@@ -341,28 +396,49 @@ impl Graphics{
   self.add(BALL,head(0.,-0.042,-0.208),vec3(0.293,0.206,0.174),head_rot,[0x12142a,0xb76843,0x16102d,0xffe2bb][skin]);
   for k in [-1.,1.]{
    self.add(BALL,head(k*0.105,-0.04,-0.373),vec3(0.031,0.074,0.015),head_rot,[0x43eaff,0xffdb61,0x65ffdc,INK][skin]);
-   if skin==3||skin==1{self.add(GEM,head(0.22*k,0.12,0.),vec3(0.119,0.41,0.128),head_rot*Quat::from_rotation_z(-k*0.4),if skin==3{body}else{0xf5a767})}
+   if skin==3{
+    // Sculpted rounded fox ears with cream inner ear
+    let ear_rot=head_rot*Quat::from_rotation_z(-k*0.36)*Quat::from_rotation_x(0.12);
+    self.add(EAR,head(0.21*k,0.14,0.02),vec3(0.22,0.34,0.22),ear_rot,body);
+    self.add(EAR,head(0.21*k,0.135,-0.015),vec3(0.13,0.23,0.12),ear_rot,SNOW);
+   }else if skin==1{
+    // Elfin ears under the hood
+    let ear_rot=head_rot*Quat::from_rotation_z(-k*0.85)*Quat::from_rotation_y(k*0.2);
+    self.add(EAR,head(0.29*k,-0.02,-0.04),vec3(0.12,0.22,0.12),ear_rot,0xd48e66);
+   }
   }
-  if skin==2{
-   let hat_tilt=Quat::from_rotation_z(-0.12+anim.cape_lag.x*0.25)*Quat::from_rotation_x(anim.land_squash*0.5-move_blend*0.08);
-   self.add(HAT,head(0.,0.085,0.),vec3(0.54,0.57,0.54),head_rot*hat_tilt,cloth);
-   self.add(GEM,head(0.,0.1,-0.33),vec3(0.081,0.177,0.076),head_rot,0x47eaff)
-  }
-  if skin==0||skin==1{
-   self.add(RING,head(0.,0.11,0.),vec3(0.351,0.39,0.359),head_rot,GOLD);
+  if skin==0{
+   // Sun Knight visor brow, golden diadem, sun gem, and flowing crest plume
+   self.add(RING,head(0.,0.08,-0.02),vec3(0.358,0.42,0.366),head_rot*Quat::from_rotation_x(0.08),GOLD);
+   self.add(GEM,head(0.,0.12,-0.36),vec3(0.068,0.10,0.045),head_rot,0x43eaff);
    for j in 0..6{
-    let u=j as f32*0.092;
+    let u=j as f32*0.078;
     let plume_wave=(t*(5.2+4.5*run_blend)-j as f32*0.95+p.id as f32).sin()*(0.012+0.032*move_blend+0.02*anim.air_blend);
     let plume_dip=-anim.land_squash*0.25*(j as f32/5.)+(p.vel.y*-0.008).clamp(-0.04,0.06)*(j as f32/5.);
     let plume_x=plume_wave+anim.cape_lag.x*0.18*(j as f32/5.);
     let plume_z=u*(1.+0.35*move_blend);
-    let plume_y=0.375+u*(0.57-1.8*u)+plume_dip;
+    let plume_y=0.355+u*(0.57-1.8*u)+plume_dip;
     let sz=1.-j as f32*0.06;
-    self.add(BALL,head(plume_x,plume_y,plume_z),vec3(0.071*sz,0.123*sz,0.137*sz),head_rot*Quat::from_rotation_z(-plume_x*2.2),if skin==0{0xf32641}else{0xf89e31})
+    self.add(BALL,head(plume_x,plume_y,plume_z),vec3(0.072*sz,0.128*sz,0.142*sz),head_rot*Quat::from_rotation_z(-plume_x*2.2),0xf32641)
    }
   }
+  if skin==1{
+   // Wildwood Ranger sculpted forest hood & golden feather
+   self.add(HOOD,head(0.,-0.11,0.06),vec3(0.45,0.58,0.47),head_rot*Quat::from_rotation_x(-0.08),0x0a6642);
+   self.add(EAR,head(0.24,0.22,0.05),vec3(0.075,0.26,0.075),head_rot*Quat::from_rotation_z(-0.45)*Quat::from_rotation_x(-0.2),0xf89e31);
+  }
+  if skin==2{
+   // Star Mage curled wizard hat with gold hatband and cyan star gem
+   let hat_tilt=Quat::from_rotation_z(-0.08+anim.cape_lag.x*0.25)*Quat::from_rotation_x(anim.land_squash*0.5-move_blend*0.08);
+   let hat_rot=head_rot*hat_tilt;
+   self.add(HAT,head(0.,0.095,0.),vec3(0.68,0.68,0.68),hat_rot,cloth);
+   self.add(RING,head(0.,0.18,0.),vec3(0.36,0.34,0.36),hat_rot,GOLD);
+   self.add(GEM,head(0.,0.22,-0.34),vec3(0.075,0.14,0.065),hat_rot,0x47eaff);
+  }
   if skin==3{
-   self.ball(head(0.,-0.092,-0.384),Vec3::splat(0.045),INK);
+   // Fox Scout snout + nose + dynamic bushy tail with white tip
+   self.add(BALL,head(0.,-0.085,-0.33),vec3(0.095,0.072,0.11),head_rot,SNOW);
+   self.ball(head(0.,-0.092,-0.415),Vec3::splat(0.042),INK);
    for j in 0..6{
     let u=j as f32*0.12;
     let tail_wave=(t*(3.6+4.*run_blend)-j as f32*0.85+p.id as f32).sin()*(0.11+0.08*move_blend);
@@ -418,12 +494,19 @@ impl Graphics{
  self.ball(b.pos-d*0.62,Vec3::splat(0.055),SNOW)
  }}
  if view==0&&me.enemy!=0{
+ let skin=me.skin.min(3);
+ let cloth=[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin];
+ let arm_col=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
  let swing=(me.attack/0.22*PI).sin();let tilt=if me.blocking{1.12}else{0.21+swing*1.23};
  let anchor=eye+right*(0.445-swing*0.34)+f*(0.61+me.charge*0.18)-up*(0.293-0.08*swing+0.012*sway);
  let turn=Quat::from_rotation_y(-me.yaw)*Quat::from_rotation_x(me.pitch);
  let r=turn*Quat::from_rotation_z(if me.blocking{1.05}else{0.25})*Quat::from_rotation_x(-tilt);
  self.weapon(anchor,r,me.weapon(),me.charge,0.54);
- self.rod(eye+right*0.26-up*0.36+f*0.14,anchor,0.086,SILVER);self.ball(anchor,Vec3::splat(0.081),TAN);
+ self.rod(eye+right*0.26-up*0.36+f*0.14,anchor,0.086,arm_col);self.ball(anchor,Vec3::splat(0.081),if skin==0{SILVER}else{TAN});
+ if me.blocking&&me.weapon()==1{
+  let s_pos=eye-right*0.32+f*0.56-up*0.14;
+  self.shield(s_pos,turn*Quat::from_rotation_y(0.28)*Quat::from_rotation_x(-0.1),cloth,0.68);
+ }
  }
  for m in &self.batches{draw_mesh(m)}
  set_default_camera();cam
