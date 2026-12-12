@@ -100,7 +100,7 @@ fn input(mut state:NonSendMut<Client>){
  if is_key_pressed(K::W){s.double=get_time()-s.last_w<0.275;s.last_w=get_time()}
  if !is_key_down(K::W){s.double=false}
  c.sprint=s.double||is_key_down(K::LeftControl);c.shift=is_key_down(K::LeftShift);
- c.jump|=is_key_down(K::Space);c.attack|=is_mouse_button_pressed(MouseButton::Left)||is_key_pressed(K::J);
+ c.jump|=is_key_pressed(K::Space)||is_key_down(K::Space);c.attack|=is_mouse_button_pressed(MouseButton::Left)||is_key_pressed(K::J);
  c.hold=is_mouse_button_down(MouseButton::Right)||is_key_down(K::K);c.drop|=is_key_pressed(K::Q);
  for (j,key) in KEYS.iter().enumerate(){if is_key_pressed(*key){c.slot=j}}
  let wheel=mouse_wheel().1;if wheel.abs()>0.01{c.slot=(c.slot+if wheel>0.{8}else{1})%9}
@@ -158,7 +158,8 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
  }else{next.pos=old.pos.lerp(p.pos,1.-(-dt*73.).exp())}
  }
  if me{next.yaw=s.controls.yaw;next.pitch=s.controls.pitch}
- a.enemy=p.enemy;a.draw=next.clone();s.visible.p.push(next)
+ a.enemy=p.enemy;a.draw=next.clone();if next.result!=0 || (s.net.is_none() && s.panel==Panel::Pause){next.vel=Vec3::ZERO}
+ s.visible.p.push(next)
  }
 }
 
