@@ -1,5 +1,6 @@
 use macroquad::prelude::*;
 use crate::game::*;
+use std::collections::HashMap;
 use std::f32::consts::{PI,TAU};
 pub fn color(hex:u32)->Color{Color::from_hex(hex)}
 fn shade(c:Color,f:f32)->Color{Color::new((c.r*f).min(1.),(c.g*f).min(1.),(c.b*f).min(1.),c.a)}
@@ -25,7 +26,60 @@ const BALL:usize=0;const CAP:usize=1;const RING:usize=2;const HELM:usize=3;const
 const GOLD:u32=0xffbf38;const SILVER:u32=0xc5ddfc;const INK:u32=0x201a37;const TAN:u32=0x975536;const SNOW:u32=0xfff1c7;
 const I:Quat=Quat::IDENTITY;
 const Y:Vec3=Vec3::Y;
-pub struct Graphics{parts:Vec<Shape>,batches:Vec<Mesh>,static_world:Vec<Mesh>,sky:Mesh,floor:Mesh}
+#[derive(Clone,Copy,Default)]
+struct AnimState{
+ prev_pos:Vec3,
+ prev_vy:f32,
+ prev_yaw:f32,
+ yaw_vel:f32,
+ land_squash:f32,
+ land_vel:f32,
+ stride_phase:f32,
+ cape_lag:Vec2,
+ air_blend:f32,
+ init:bool,
+}
+impl AnimState{
+ fn step(&mut self,p:&Hero,dt:f32){
+  if !self.init{
+   self.prev_pos=p.pos;self.prev_vy=p.vel.y;self.prev_yaw=p.yaw;
+   self.stride_phase=p.gait;self.init=true;return;
+  }
+  let dyaw=(p.yaw-self.prev_yaw).sin().atan2((p.yaw-self.prev_yaw).cos());
+  let raw_yaw_vel=(dyaw/dt).clamp(-10.,10.);
+  self.yaw_vel+=(raw_yaw_vel-self.yaw_vel)*(1.-(-12.*dt).exp());
+
+  let grounded=p.pos.y<=0.035;
+  let was_air=self.prev_pos.y>0.035||self.prev_vy< -1.2;
+  if grounded&&was_air&&self.prev_vy< -0.8{
+   let impact=(-self.prev_vy).clamp(1.5,14.)*0.042;
+   self.land_vel+=impact*14.;
+  }
+  let acc=-150.*self.land_squash-19.*self.land_vel;
+  self.land_vel+=acc*dt;
+  self.land_squash=(self.land_squash+self.land_vel*dt).clamp(-0.04,0.22);
+
+  let target_air=if grounded{0.}else{1.};
+  self.air_blend+=(target_air-self.air_blend)*(1.-(-14.*dt).exp());
+
+  let horiz_speed=p.vel.xz().length();
+  let ground_factor=1.-self.air_blend*0.85;
+  if horiz_speed>0.06{
+   self.stride_phase=(self.stride_phase+horiz_speed*4.2*dt*ground_factor).rem_euclid(TAU);
+  }else{
+   let nearest=if self.stride_phase<PI{0.}else{TAU};
+   self.stride_phase+=(nearest-self.stride_phase)*(1.-(-8.*dt).exp());
+  }
+
+  let r=Quat::from_rotation_y(-p.yaw);
+  let local_v=(r.inverse()*vec3(p.vel.x,0.,p.vel.z)).xz();
+  let target_lag=vec2(local_v.x*0.045+self.yaw_vel*0.025,local_v.y*0.055);
+  self.cape_lag+=(target_lag-self.cape_lag)*(1.-(-9.*dt).exp());
+
+  self.prev_pos=p.pos;self.prev_vy=p.vel.y;self.prev_yaw=p.yaw;
+ }
+}
+pub struct Graphics{parts:Vec<Shape>,batches:Vec<Mesh>,static_world:Vec<Mesh>,sky:Mesh,floor:Mesh,anims:HashMap<u32,AnimState>,last_time:f32}
 fn blank()->Mesh{Mesh{vertices:vec![],indices:vec![],texture:None}}
 fn quad(m:&mut Mesh,p:[Vec3;4],uv:[Vec2;4],c:Color){
  let start=m.vertices.len() as u16;
@@ -46,7 +100,7 @@ impl Graphics{
  }
  let mut floor=blank();floor.texture=Some(ground);
  quad(&mut floor,[vec3(-13.,0.,-13.),vec3(13.,0.,-13.),vec3(13.,0.,13.),vec3(-13.,0.,13.)],[Vec2::ZERO,Vec2::X,Vec2::ONE,Vec2::Y],WHITE);
- let mut s=Self{parts,batches:vec![],static_world:vec![],sky,floor};
+ let mut s=Self{parts,batches:vec![],static_world:vec![],sky,floor,anims:HashMap::new(),last_time:0.};
  s.terrain();s.static_world=std::mem::take(&mut s.batches);s
  }
  fn add(&mut self,kind:usize,at:Vec3,size:Vec3,r:Quat,tone:u32){
@@ -67,6 +121,34 @@ impl Graphics{
  fn rod(&mut self,a:Vec3,b:Vec3,r:f32,c:u32){
  let d=b-a;if d.length()<0.0001{return}
  self.add(CAP,(a+b)*0.5,vec3(r,d.length(),r),Quat::from_rotation_arc(Y,d.normalize()),c)
+ }
+ fn cape(&mut self,rows:[(Vec3,Quat,f32);5],tone:u32){
+  if self.batches.last().map_or(true,|m|m.indices.len()+48>4600){self.batches.push(blank())}
+  let m=self.batches.last_mut().unwrap();
+  let offset=m.vertices.len() as u16;
+  let sun=vec3(-0.47,0.82,-0.33);
+  let tint=color(tone);
+  for i in 0..5{
+   let (pos,rot,w)=rows[i];
+   let prev=rows[i.saturating_sub(1)].0;
+   let next=rows[(i+1).min(4)].0;
+   let down=(next-prev).normalize_or_zero();
+   let right=rot*Vec3::X;
+   let base_n=right.cross(down).normalize_or_zero();
+   let fold=0.032*(i as f32/4.).sqrt();
+   for (sx,dz,nx) in [(-w,0.,-0.25),(0.,fold,0.),(w,0.,0.25)]{
+    let n=(base_n+right*nx).normalize_or_zero();
+    let lum=0.75+0.37*n.dot(sun).max(-0.58)+0.12*n.y;
+    let vpos=pos+rot*vec3(sx,0.,dz);
+    m.vertices.push(Vertex::new2(vpos,Vec2::ZERO,shade(tint,lum)));
+   }
+  }
+  for i in 0..4u16{
+   let r0=offset+i*3;let r1=r0+3;
+   for tri in [[r0,r0+1,r1+1],[r0,r1+1,r1],[r0+1,r0+2,r1+2],[r0+1,r1+2,r1+1]]{
+    m.indices.extend_from_slice(&tri);
+   }
+  }
  }
  fn terrain(&mut self){
  for side in 0..4{
@@ -122,58 +204,177 @@ impl Graphics{
  if pull>0.{self.rod(pt(0.,0.,-0.48+pull*0.4),pt(0.,0.,0.27+pull*0.44),0.015*scale,TAN)}
  }
  }
- fn hero(&mut self,p:&Hero,t:f32,own:bool){
- let r=Quat::from_rotation_y(-p.yaw);
- let speed=(p.vel.xz().length()/4.).min(1.);let gait=p.gait;
- let rise=0.027*speed*(gait*2.).cos()+0.011*(t*3.5).sin()-p.low;
- let o=|x,y,z|p.pos+r*vec3(x,y+rise,z);
- let skin=p.skin.min(3);
- let cloth=if p.flash>0.33{0xfa493a}else{[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin]};
- let body=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
- let swing=(PI*(p.attack/0.22)).sin();
- let mut hand=Vec3::ZERO;
- for side in [-1.,1.]{
- let step=(gait.sin()*side)*speed;
- let foot=p.pos+r*vec3(0.135*side,0.105+step.max(0.)*0.145,0.22*step);
- let hip=o(0.13*side,0.62,0.);let knee=(foot+hip)*0.5+r*vec3(0.,0.,-0.09-0.073*step.abs());
- self.rod(hip,knee,0.11,INK);self.rod(knee,foot,0.109,TAN);
- self.ball(knee,vec3(0.113,0.119,0.116),body);
- self.add(BALL,foot+r*vec3(0.,0.,-0.065),vec3(0.134,0.118,0.209),r,0x5c342b);
- let shoulder=o(side*0.304,1.105,0.);
- let wrist=if side>0.&&p.weapon()!=0{o(0.405-swing*0.33,0.87+swing*0.33,-0.32-swing*0.46-p.charge*0.2)}
- else{o(side*0.38,0.717,0.15*step-0.14)};
- let elbow=(shoulder+wrist)*0.5+r*vec3(side*0.07,-0.04,0.085);
- self.rod(shoulder,elbow,0.10,cloth);self.rod(elbow,wrist,0.09,body);
- self.ball(shoulder,vec3(0.156,0.138,0.174),body);
- self.ball(wrist,Vec3::splat(0.117),TAN);
- if side>0.{hand=wrist}
- }
- self.add(TUNIC,o(0.,0.51,0.),vec3(0.325,0.73,0.237),r,cloth);
- self.add(CAP,o(0.,0.805,0.),vec3(0.266,0.115,0.218),r,TAN);
- self.ball(o(0.,0.804,-0.217),Vec3::splat(0.079),GOLD);
- self.add(BALL,o(0.,0.824,0.238),vec3(0.31,0.51,0.073),r*Quat::from_rotation_x(-0.22-speed*0.3),cloth);
- self.add(GEM,o(0.,0.79,0.328),vec3(0.106,0.254,0.062),r,GOLD);
- self.add(RING,o(0.,1.224,0.),vec3(0.286,0.79,0.244),r,cloth);
- self.ball(o(0.,1.18,-0.256),Vec3::splat(0.069),GOLD);
- let hr=r*Quat::from_rotation_x(p.pitch*0.63);
- let head=|x,y,z|o(0.,1.54,0.)+hr*vec3(x,y,z);
- self.add(HELM,head(0.,-0.258,0.),vec3(0.346,0.598,0.334),hr,body);
- self.add(BALL,head(0.,-0.042,-0.208),vec3(0.293,0.206,0.174),hr,[0x12142a,0xb76843,0x16102d,0xffe2bb][skin]);
- for k in [-1.,1.]{
- self.add(BALL,head(k*0.105,-0.04,-0.373),vec3(0.031,0.074,0.015),hr,[0x43eaff,0xffdb61,0x65ffdc,INK][skin]);
- if skin==3||skin==1{self.add(GEM,head(0.22*k,0.12,0.),vec3(0.119,0.41,0.128),hr*Quat::from_rotation_z(-k*0.4),if skin==3{body}else{0xf5a767})}
- }
- if skin==2{self.add(HAT,head(0.,0.085,0.),vec3(0.54,0.57,0.54),hr*Quat::from_rotation_z(-0.12),cloth);
- self.add(GEM,head(0.,0.1,-0.33),vec3(0.081,0.177,0.076),hr,0x47eaff)}
- if skin==0||skin==1{
- self.add(RING,head(0.,0.11,0.),vec3(0.351,0.39,0.359),hr,GOLD);
- for j in 0..5{let u=j as f32*0.1;self.add(BALL,head(0.,0.375+u*(0.57-1.8*u),u),vec3(0.071,0.123,0.137),hr,if skin==0{0xf32641}else{0xf89e31})}
- }
- if skin==3{self.ball(head(0.,-0.092,-0.384),Vec3::splat(0.045),INK);
- for j in 0..6{let u=j as f32*0.12;self.ball(o(0.17*(t*3.+u).cos(),0.56+u*u,0.25+u),Vec3::splat(0.137),if j>3{SNOW}else{body})}}
- let tilt=if p.blocking{1.1}else{0.17+swing*1.25};
- self.weapon(hand,r*Quat::from_rotation_z(if p.blocking{0.9}else{-0.15})*Quat::from_rotation_x(-tilt),p.weapon(),p.charge,0.87);
- if !own&&p.flash>0.29{for k in 0..10{let f=k as f32;let d=(0.5-p.flash)*4.;self.ball(o(f.sin()*d,1.2+f.cos()*d,(f*2.).cos()*d),Vec3::splat(0.04),if p.crit{GOLD}else{SNOW})}}
+ fn hero(&mut self,p:&Hero,anim:&AnimState,t:f32,own:bool){
+  let r=Quat::from_rotation_y(-p.yaw);
+  let horiz_speed=p.vel.xz().length();
+  let move_blend=(horiz_speed/0.45).clamp(0.,1.);
+  let run_blend=((horiz_speed-3.5)/2.2).clamp(0.,1.);
+  let ground_blend=1.-anim.air_blend;
+  let local_v=(r.inverse()*vec3(p.vel.x,0.,p.vel.z)).xz();
+  let move_dir=if horiz_speed>0.08{local_v/horiz_speed}else{vec2(0.,-1.)};
+
+  // Natural idle breathing (phased per character) & subtle weight shift
+  let breath_phase=t*2.35+(p.id as f32*1.73);
+  let breath=breath_phase.sin();
+  let idle_sway=(t*1.05+(p.id as f32*2.17)).sin()*0.012*(1.-move_blend)*ground_blend;
+
+  // Double-bounce locomotion rise + breathing + landing squash
+  let double_bounce=(anim.stride_phase*2.).cos().abs();
+  let stride_bob=(0.018+0.024*run_blend)*double_bounce*move_blend*ground_blend;
+  let jump_tuck=if anim.air_blend>0.01{0.03*anim.air_blend*(p.vel.y.clamp(-8.,8.)/8.)}else{0.};
+  let rise=stride_bob+0.012*breath*(1.-0.5*move_blend)+jump_tuck-anim.land_squash-p.low;
+
+  // Torso lean (forward into sprint, lateral bank on strafe/turn) & counter-rotation
+  let fwd_lean=(0.05+0.15*run_blend)*move_blend*(-move_dir.y)*ground_blend+anim.land_squash*0.55;
+  let side_bank=(-move_dir.x*0.07*move_blend+anim.yaw_vel*0.022).clamp(-0.18,0.18);
+  let stride_cos=anim.stride_phase.cos();
+  let torso_twist=-stride_cos*(0.09+0.07*run_blend)*move_blend*ground_blend;
+  let torso_rot=r*Quat::from_rotation_y(torso_twist)*Quat::from_rotation_x(-fwd_lean)*Quat::from_rotation_z(-side_bank);
+
+  let o=|x:f32,y:f32,z:f32|p.pos+r*vec3(x+idle_sway,y+rise,z);
+  let t_pt=|x:f32,y:f32,z:f32|p.pos+r*vec3(idle_sway,0.62+rise,0.)+torso_rot*vec3(x,y-0.62,z);
+
+  let skin=p.skin.min(3);
+  let cloth=if p.flash>0.33{0xfa493a}else{[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin]};
+  let body=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
+  let swing=(PI*(p.attack/0.22)).sin();
+  let mut hand=Vec3::ZERO;
+
+  // Exact foot-sliding-free stride: stride_half = 0.374m matches 4.2 rad/s per m/s
+  let stride_half=0.374;
+  let air_vy=(p.vel.y/9.).clamp(-1.,1.);
+
+  for side in [-1.,1.]{
+   let phase=(anim.stride_phase+if side>0.{0.}else{PI}).rem_euclid(TAU);
+   let (sweep,lift)=if phase<PI{
+    (-phase.cos(),phase.sin().powf(0.85)*(0.125+0.105*run_blend))
+   }else{
+    let u=(phase-PI)/PI;
+    (1.-2.*u,0.)
+   };
+
+   let ground_foot=vec3(
+    0.135*side+idle_sway*0.3+move_dir.x*stride_half*sweep*move_blend,
+    0.105+lift*move_blend,
+    move_dir.y*stride_half*sweep*move_blend
+   );
+   let air_foot=vec3(
+    0.145*side,
+    0.105+if side>0.{0.16*air_vy.max(0.)+0.04}else{0.06}+(-air_vy).max(0.)*0.03,
+    if side>0.{-0.14*air_vy.max(0.)}else{0.18}
+   );
+   let local_foot=ground_foot.lerp(air_foot,anim.air_blend);
+   let foot=p.pos+r*local_foot;
+
+   let hip=o(0.13*side,0.62,0.);
+   let knee_bend=0.09+0.08*lift*move_blend+anim.land_squash*0.55+anim.air_blend*(if side>0.{0.14}else{0.05});
+   let knee=(foot+hip)*0.5+r*vec3(0.015*side*anim.land_squash,0.02*anim.land_squash,-knee_bend);
+   self.rod(hip,knee,0.11,INK);self.rod(knee,foot,0.109,TAN);
+   self.ball(knee,vec3(0.113,0.119,0.116),body);
+   let foot_pitch=if phase<PI&&anim.air_blend<0.5{phase.sin()*0.25*move_blend}else{0.};
+   self.add(BALL,foot+r*vec3(0.,0.,-0.065),vec3(0.134,0.118,0.209),r*Quat::from_rotation_x(foot_pitch),0x5c342b);
+
+   // Contralateral arm swing: left arm swings opposite to left leg
+   let arm_phase=(anim.stride_phase+if side>0.{PI}else{0.}).rem_euclid(TAU);
+   let arm_arc=arm_phase.cos()*move_blend;
+   let shoulder=t_pt(side*0.304,1.105+0.012*breath,0.);
+   let wrist=if side>0.&&p.weapon()!=0{
+    if p.blocking{
+     t_pt(0.16,0.96,-0.34)
+    }else if p.charge>0.{
+     t_pt(0.32,0.98,-0.30-p.charge*0.22)
+    }else if p.attack>0.{
+     t_pt(0.405-swing*0.36,0.87+swing*0.35,-0.32-swing*0.48)
+    }else{
+     t_pt(0.39,0.83+0.02*breath+0.05*arm_arc*ground_blend,-0.28+0.09*arm_arc*ground_blend)
+    }
+   }else{
+    let air_arm_y=0.14*anim.air_blend;
+    let air_arm_x=0.08*anim.air_blend;
+    t_pt(
+     side*(0.37+air_arm_x),
+     0.72+0.014*breath+0.05*arm_arc.max(0.)*ground_blend+air_arm_y,
+     -0.11+0.20*arm_arc*ground_blend*(1.+0.35*run_blend)
+    )
+   };
+   let elbow_back=0.085+0.06*run_blend*move_blend;
+   let elbow=(shoulder+wrist)*0.5+torso_rot*vec3(side*0.075,-0.04,elbow_back);
+   self.rod(shoulder,elbow,0.10,cloth);self.rod(elbow,wrist,0.09,body);
+   self.ball(shoulder,vec3(0.156,0.138,0.174),body);
+   self.ball(wrist,Vec3::splat(0.117),TAN);
+   if side>0.{hand=wrist}
+  }
+
+  // Torso with subtle breathing expansion
+  let chest_scale=1.+0.018*breath;
+  self.add(TUNIC,t_pt(0.,0.51,0.),vec3(0.325*chest_scale,0.73,0.237*chest_scale),torso_rot,cloth);
+  self.add(CAP,t_pt(0.,0.805,0.),vec3(0.266,0.115,0.218),torso_rot,TAN);
+  self.ball(t_pt(0.,0.804,-0.217),Vec3::splat(0.079),GOLD);
+
+  // Smooth procedural 5-row flowing cape with inertia, wind wave, and vertical billow
+  let cape_anchor=t_pt(0.,1.12,0.19);
+  let billow=(-p.vel.y*0.055).clamp(-0.2,0.52)+anim.land_squash*0.75;
+  let base_flare=0.18+move_blend*(0.24+0.32*run_blend)+billow+anim.cape_lag.y*0.45;
+  let mut cape_pos=cape_anchor;
+  let mut cape_rows=[(cape_anchor,torso_rot,0.22);5];
+  let mut clasp_pos=cape_anchor+torso_rot*vec3(0.,-0.22,0.06);
+  let mut clasp_rot=torso_rot;
+  for seg in 0..5{
+   let u=seg as f32;
+   let wave=(t*(4.2+4.8*run_blend)-u*1.05+p.id as f32*0.9).sin()*(0.035+0.085*move_blend+0.05*anim.air_blend);
+   let sway_x=anim.cape_lag.x*(0.35+0.3*u)+(t*3.1-u*0.8).cos()*0.018*(1.+move_blend);
+   let pitch=-(base_flare*(0.55+0.14*u)+wave).clamp(-0.15,1.18);
+   let seg_rot=torso_rot*Quat::from_rotation_x(pitch)*Quat::from_rotation_z(sway_x);
+   cape_rows[seg]=(cape_pos,seg_rot,0.20+0.032*u);
+   if seg==1{clasp_pos=cape_pos+seg_rot*vec3(0.,-0.02,0.055);clasp_rot=seg_rot}
+   cape_pos+=seg_rot*vec3(0.,-0.165,0.);
+  }
+  self.cape(cape_rows,cloth);
+  self.add(GEM,clasp_pos,vec3(0.092,0.20,0.05),clasp_rot,GOLD);
+
+  self.add(RING,t_pt(0.,1.224,0.),vec3(0.286,0.79,0.244),torso_rot,cloth);
+  self.ball(t_pt(0.,1.18,-0.256),Vec3::splat(0.069),GOLD);
+
+  let head_rot=r*Quat::from_rotation_y(torso_twist*0.35)*Quat::from_rotation_x(p.pitch*0.63-fwd_lean*0.35);
+  let head=|x:f32,y:f32,z:f32|t_pt(0.,1.54,0.)+head_rot*vec3(x,y,z);
+  self.add(HELM,head(0.,-0.258,0.),vec3(0.346,0.598,0.334),head_rot,body);
+  self.add(BALL,head(0.,-0.042,-0.208),vec3(0.293,0.206,0.174),head_rot,[0x12142a,0xb76843,0x16102d,0xffe2bb][skin]);
+  for k in [-1.,1.]{
+   self.add(BALL,head(k*0.105,-0.04,-0.373),vec3(0.031,0.074,0.015),head_rot,[0x43eaff,0xffdb61,0x65ffdc,INK][skin]);
+   if skin==3||skin==1{self.add(GEM,head(0.22*k,0.12,0.),vec3(0.119,0.41,0.128),head_rot*Quat::from_rotation_z(-k*0.4),if skin==3{body}else{0xf5a767})}
+  }
+  if skin==2{
+   let hat_tilt=Quat::from_rotation_z(-0.12+anim.cape_lag.x*0.25)*Quat::from_rotation_x(anim.land_squash*0.5-move_blend*0.08);
+   self.add(HAT,head(0.,0.085,0.),vec3(0.54,0.57,0.54),head_rot*hat_tilt,cloth);
+   self.add(GEM,head(0.,0.1,-0.33),vec3(0.081,0.177,0.076),head_rot,0x47eaff)
+  }
+  if skin==0||skin==1{
+   self.add(RING,head(0.,0.11,0.),vec3(0.351,0.39,0.359),head_rot,GOLD);
+   for j in 0..6{
+    let u=j as f32*0.092;
+    let plume_wave=(t*(5.2+4.5*run_blend)-j as f32*0.95+p.id as f32).sin()*(0.012+0.032*move_blend+0.02*anim.air_blend);
+    let plume_dip=-anim.land_squash*0.25*(j as f32/5.)+(p.vel.y*-0.008).clamp(-0.04,0.06)*(j as f32/5.);
+    let plume_x=plume_wave+anim.cape_lag.x*0.18*(j as f32/5.);
+    let plume_z=u*(1.+0.35*move_blend);
+    let plume_y=0.375+u*(0.57-1.8*u)+plume_dip;
+    let sz=1.-j as f32*0.06;
+    self.add(BALL,head(plume_x,plume_y,plume_z),vec3(0.071*sz,0.123*sz,0.137*sz),head_rot*Quat::from_rotation_z(-plume_x*2.2),if skin==0{0xf32641}else{0xf89e31})
+   }
+  }
+  if skin==3{
+   self.ball(head(0.,-0.092,-0.384),Vec3::splat(0.045),INK);
+   for j in 0..6{
+    let u=j as f32*0.12;
+    let tail_wave=(t*(3.6+4.*run_blend)-j as f32*0.85+p.id as f32).sin()*(0.11+0.08*move_blend);
+    let tail_x=tail_wave+anim.cape_lag.x*0.35*(j as f32/5.);
+    let tail_y=0.56+u*u*(1.-0.35*move_blend)-anim.land_squash*0.2;
+    let tail_z=0.25+u*(1.+0.4*move_blend);
+    self.ball(t_pt(tail_x,tail_y,tail_z),Vec3::splat(0.137*(1.-j as f32*0.05)),if j>3{SNOW}else{body})
+   }
+  }
+  let tilt=if p.blocking{1.1}else{0.17+swing*1.25};
+  self.weapon(hand,torso_rot*Quat::from_rotation_z(if p.blocking{0.9}else{-0.15})*Quat::from_rotation_x(-tilt),p.weapon(),p.charge,0.87);
+  if !own&&p.flash>0.29{for k in 0..10{let f=k as f32;let d=(0.5-p.flash)*4.;self.ball(o(f.sin()*d,1.2+f.cos()*d,(f*2.).cos()*d),Vec3::splat(0.04),if p.crit{GOLD}else{SNOW})}}
  }
 
  pub fn render(&mut self,w:&World,me:&Hero,view:u8,time:f32,extra:f32)->Camera3D{
@@ -198,12 +399,19 @@ impl Graphics{
  }
  }
  self.batches.clear();
+ let dt=if self.last_time>0.{(time-self.last_time).clamp(0.0005,0.05)}else{1./60.};
+ self.last_time=time;
+ self.anims.retain(|id,_|w.p.iter().any(|p|p.id==*id));
  for p in &w.p{
- if p.id!=me.id&&if me.enemy==0{p.enemy!=0}else{p.id!=me.enemy}{continue}
- let shadow=vec3(p.pos.x,0.012,p.pos.z);
- self.add(BALL,shadow,vec3(0.48,0.008,0.35),I,0x8f6747);
- if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){self.hero(p,time,p.id==me.id)}
- if let Some((o,_,item,_))=p.drop{self.weapon(o+Y*(0.25+0.07*(time*3.).sin()),Quat::from_rotation_y(time),item,0.,0.55)}
+  if p.id!=me.id&&if me.enemy==0{p.enemy!=0}else{p.id!=me.enemy}{continue}
+  let mut anim=self.anims.remove(&p.id).unwrap_or_default();
+  anim.step(p,dt);
+  let shadow_scale=(1.-p.pos.y*0.14).clamp(0.45,1.);
+  let shadow=vec3(p.pos.x,0.012,p.pos.z);
+  self.add(BALL,shadow,vec3(0.48*shadow_scale,0.008,0.35*shadow_scale),I,0x8f6747);
+  if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){self.hero(p,&anim,time,p.id==me.id)}
+  self.anims.insert(p.id,anim);
+  if let Some((o,_,item,_))=p.drop{self.weapon(o+Y*(0.25+0.07*(time*3.).sin()),Quat::from_rotation_y(time),item,0.,0.55)}
  }
  for b in &w.arrows{if b.owner==me.id||b.target==me.id{
  let d=b.v.normalize_or_zero();self.rod(b.pos,b.pos-d*0.66,0.022,TAN);self.ball(b.pos,Vec3::splat(0.052),SILVER);
