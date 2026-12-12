@@ -141,10 +141,12 @@ fn simulation(mut state:NonSendMut<Client>){
  }
  if !s.silent&&!s.smoke{
  if let (Some(a),Some(b))=(s.actual.get(s.id),s.visible.get(s.id)){
- let enemy_hit=s.actual.get(a.enemy).zip(s.visible.get(a.enemy)).is_some_and(|(new,old)|new.flash>old.flash);
- if a.result!=0&&b.result==0{audio::cue(if a.result==1{5}else{6})}
- else if enemy_hit||a.flash>b.flash{audio::cue(2)}
- else if a.attack>b.attack{audio::cue(1)}
+ let foe=s.actual.get(a.enemy);
+ let struck=foe.zip(s.visible.get(a.enemy)).filter(|(new,old)|new.hp<old.hp && new.enemy==a.id);
+ if let Some((target,_))=struck {audio::cue(if target.blocking{8}else{2})}
+ else if a.hp<b.hp{audio::cue(if a.blocking{8}else{7})}
+ else if a.result!=0&&b.result==0{audio::cue(if a.result==1{5}else{6})}
+ else if a.attack>b.attack && a.flash<0.37 && foe.is_none_or(|q|q.flash<0.37){audio::cue(1)}
  else if b.charge>0.16&&a.charge==0.{audio::cue(3)}
  else if a.vel.y>7.&&b.vel.y<=0.{audio::cue(4)}
  }

@@ -542,7 +542,11 @@ impl Graphics{
  let pt=|x,y,z|at+rot*vec3(x,y,z)*scale;
  if which==1{
  self.rod(pt(0.,-0.18,0.),pt(0.,0.17,0.),0.035*scale,TAN);
- self.add(BLADE,pt(0.,0.14,0.),vec3(0.095,1.05,0.13)*scale,rot,SILVER);
+ self.add(BLADE,pt(0.,0.14,0.),vec3(0.124,0.968,0.154)*scale,rot,0x16304b);
+   self.add(BLADE,pt(0.,0.15,0.),vec3(0.106,0.942,0.21)*scale,rot,0xe6f8ff);
+   for side in [-1.,1.]{
+       self.rod(pt(0.,0.22,side*0.065),pt(0.,0.86,side*0.055),0.013*scale,0x238ab4);
+   }
  self.rod(pt(-0.21,0.14,0.),pt(0.21,0.14,0.),0.035*scale,GOLD);
  for k in [-1.,1.]{self.ball(pt(k*0.2,0.145,0.),Vec3::splat(0.048*scale),GOLD)}
  self.ball(pt(0.,0.14,0.),Vec3::splat(0.085*scale),GOLD);
@@ -938,16 +942,21 @@ impl Graphics{
  self.ball(b.pos-d*0.62,Vec3::splat(0.055),SNOW)
  }}
  if view==0{
+ // Project the hand and gear as a close foreground layer. Near scenery and
+ // opponents no longer cut through the blade when the camera moves.
+ let first=self.active_batches-1;
+ let start=self.batches[first].vertices.len();
+ let item=if me.enemy==0 {1}else{me.weapon()};
  let skin=me.skin.min(3);
  let cloth=[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin];
  let arm_col=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
  let phase=1.-(me.attack/0.22).clamp(0.,1.);
  let swing=(phase*PI).sin();
- let tilt=if me.blocking{0.62}else{0.24+swing*0.76};
- let anchor=eye+right*(0.425-swing*0.205+0.028*sway)+f*(0.61+me.charge*0.18+swing*0.12)-up*(0.286-0.035*swing+0.028*sway.abs()+0.004*(time*2.7).sin());
+ let tilt=if me.blocking{0.62}else{0.27+swing*0.43};
+ let anchor=eye+right*(0.396-swing*0.126+0.019*sway)+f*(0.61+me.charge*0.18+swing*0.12)-up*(0.286-0.035*swing+0.028*sway.abs()+0.004*(time*2.7).sin());
  let turn=Quat::from_rotation_y(-me.yaw)*Quat::from_rotation_x(me.pitch);
- let r=turn*Quat::from_rotation_z(if me.blocking{1.12}else{0.21+swing*0.97})*Quat::from_rotation_x(-tilt);
- self.weapon(anchor,r,me.weapon(),me.charge,0.54);
+ let r=turn*Quat::from_rotation_z(if me.blocking{1.12}else{0.285+swing*0.89})*Quat::from_rotation_x(-tilt);
+ self.weapon(anchor,r,item,me.charge,if item==1{0.594}else{0.54});
  let elbow=eye+right*0.39-up*0.40+f*0.21;
  let wrist=elbow.lerp(anchor,0.78);
  self.rod(elbow,wrist,0.078,cloth);
@@ -958,6 +967,15 @@ impl Graphics{
  if me.blocking&&me.weapon()==1{
   let s_pos=eye-right*0.38+f*0.62-up*0.19;
   self.shield(s_pos,turn*Quat::from_rotation_y(PI-0.32)*Quat::from_rotation_x(0.1),cloth,0.60);
+ }
+ for (index,batch) in self.batches[first..self.active_batches].iter_mut().enumerate(){
+     let skip=if index==0{start}else{0};
+     for v in &mut batch.vertices[skip..] {
+         let delta=v.position-eye;
+         let horizontal=delta.dot(right);
+         let fit=(screen_width()/screen_height().max(1.)/1.45).min(1.);
+         v.position=eye+(delta+right*horizontal*(fit-1.))*0.21;
+     }
  }
  }
  for m in &self.batches[..self.active_batches]{draw_mesh(m)}
