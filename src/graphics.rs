@@ -43,6 +43,10 @@ const ROCK:usize=13;
 const LANTERN:usize=14;
 const ORB_LOD:usize=15;
 const ORB_TINY:usize=16;
+const FOLIAGE:usize=17;
+const BALUSTER:usize=18;
+const ARCH:usize=19;
+const IVY:usize=20;
 const GOLD:u32=0xffbf38;const SILVER:u32=0xc5ddfc;const INK:u32=0x201a37;const TAN:u32=0x975536;const SNOW:u32=0xfff1c7;
 const I:Quat=Quat::IDENTITY;
 const Y:Vec3=Vec3::Y;
@@ -166,7 +170,7 @@ fn quad(m:&mut Mesh,p:[Vec3;4],uv:[Vec2;4],c:Color){
 impl Graphics{
  pub fn new(ground:Texture2D)->Self{
  macro_rules! part{($n:literal)=>{parse(include_str!(concat!("../models/",$n,".obj")))}}
- let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny")];
+ let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny"),part!("foliage"),part!("baluster"),part!("arch"),part!("ivy")];
  let sky=sky::Sky::new();
  let mut floor=blank();floor.texture=Some(ground);
  // Bake the cool cast shadows from the walls and spires into the courtyard mesh.
@@ -358,16 +362,28 @@ impl Graphics{
   }
  }
  fn terrain(&mut self){
-  // 1. Courtyard stone parapet walls, coping, and 4 cardinal stone bridge causeways
+  // 1. Open medieval courtyard balustrades, cardinal bridge arches, and stone causeways
   for side in 0..4{
    let angle=side as f32*PI*0.5;
    let dir=forward(angle);
    let right=forward(angle+PI*0.5);
    let wall_at=dir*10.8;
-   let sz=if side%2==0{vec3(21.6,0.68,0.47)}else{vec3(0.47,0.68,21.6)};
-   let cap_sz=if side%2==0{vec3(21.8,0.12,0.58)}else{vec3(0.58,0.12,21.8)};
-   self.block_box(wall_at+Y*0.33,sz,0xc3a584);
-   self.block_box(wall_at+Y*0.70,cap_sz,0xffdfae);
+   // Low stone curb + raised coping rail with open center gate gap (k=0) for clear bridge access & moat sightlines
+   for span_off in [-6.0f32,6.0]{
+    let span_pos=wall_at+right*span_off;
+    let curb_sz=if side%2==0{vec3(9.6,0.16,0.46)}else{vec3(0.46,0.16,9.6)};
+    let rail_sz=if side%2==0{vec3(9.8,0.10,0.56)}else{vec3(0.56,0.10,9.8)};
+    self.block_box(span_pos+Y*0.08,curb_sz,0xc3a584);
+    self.block_box(span_pos+Y*0.72,rail_sz,0xffdfae);
+   }
+   // Turned medieval stone balusters between columns (skipping central gate opening)
+   let bal_rot=Quat::from_rotation_y(-angle);
+   for k in -9i32..=9{
+    if k.abs()<=1{continue}
+    let bx=k as f32*1.0+if k>0{0.5}else{-0.5};
+    if bx.abs()>9.6{continue}
+    self.add(BALUSTER,wall_at+right*bx+Y*0.14,vec3(0.14,0.56,0.14),bal_rot,0xe7d2a7);
+   }
    // Outer terrace plinth & stone bridge over moat
    let bridge_sz=if side%2==0{vec3(3.4,0.45,6.2)}else{vec3(6.2,0.45,3.4)};
    self.block_box(dir*14.4-Y*0.24,bridge_sz,0xb89c7d);
@@ -375,22 +391,28 @@ impl Graphics{
     self.add(COLUMN,dir*12.5+right*s-Y*0.1,vec3(0.32,1.15,0.32),I,0xd8be91);
     self.ball_lod(dir*12.5+right*s+Y*1.08,Vec3::splat(0.16),GOLD);
    }
+   // Sculpted stone gateway arch at each cardinal courtyard entrance
+   let arch_rot=Quat::from_rotation_y(-angle);
+   self.add(ARCH,dir*10.75+Y*1.52,vec3(1.98,1.58,0.68),arch_rot,0xe7d2a7);
+   self.add(GEM,dir*10.75+Y*3.12,vec3(0.14,0.24,0.14),arch_rot,GOLD);
 
    for k in -5i32..=5{
     let a=dir*10.75+right*(k as f32*2.);
     let is_corner=k.abs()==5;
-    let is_gate=k==0;
-    let h=if is_corner{1.75}else if is_gate{1.65}else if k%2==0{1.32}else{0.92};
-    self.add(COLUMN,a,vec3(if is_corner{0.46}else{0.38},h,if is_corner{0.46}else{0.38}),I,0xe1c998);
-    if is_corner{
-     // Corner wrought-iron & gold courtyard lantern
-     self.add(LANTERN,a+Y*h,vec3(0.24,0.42,0.24),I,0x354263);
-     self.ball_tiny(a+Y*(h+0.26),Vec3::splat(0.12),0xffc857);
-    }else{
-     self.ball_lod(a+Y*h,Vec3::splat(if is_gate{0.21}else{0.175}),GOLD);
+    let is_gate=k.abs()==1;
+    let h=if is_corner{1.75}else if is_gate{1.68}else if k%2==0{1.28}else{0.92};
+    if k!=0{
+     self.add(COLUMN,a,vec3(if is_corner{0.46}else{0.38},h,if is_corner{0.46}else{0.38}),I,0xe1c998);
+     if is_corner{
+      // Corner wrought-iron & gold courtyard lantern
+      self.add(LANTERN,a+Y*h,vec3(0.24,0.42,0.24),I,0x354263);
+      self.ball_tiny(a+Y*(h+0.26),Vec3::splat(0.12),0xffc857);
+     }else{
+      self.ball_lod(a+Y*h,Vec3::splat(if is_gate{0.21}else{0.175}),GOLD);
+     }
     }
-    // Varied courtyard planter hedges & flower tufts
-    if !is_corner{
+    // Varied courtyard planter hedges outside the wall
+    if !is_corner&&k!=0{
      let bush_col=[0x468f35,0x2f7443,0x85b337,0x5ba33a];
      for j in 0..3{
       let o=a+dir*0.66+right*(j as f32*0.66-0.66);
@@ -413,10 +435,10 @@ impl Graphics{
    else{3.2+2.6*(ang*5.+0.8).sin().abs()+1.1*(ang*9.).cos()}
   };
   let ring_col=|r:f32,h:f32|->u32{
-   if r<17.4{0x38a5d6}
-   else if r<25.0{0x4b993a}
-   else if r<36.0{0x3b8444}
-   else if r<49.0{0x2f714c}
+   if r<17.4{0x3ab6e8}
+   else if r<25.0{0x57a83e}
+   else if r<36.0{0x428f47}
+   else if r<49.0{0x32784e}
    else if h>5.0{0xc8e4f7}
    else{0x4c799e}
   };
@@ -500,6 +522,14 @@ impl Graphics{
     let d=forward(j as f32*PI/6.);
     self.ball_tiny(p+Y*(ht*0.72)+d*(rad*0.79),vec3(0.13,0.38,0.13),0x354263);
    }
+   // Climbing ivy drapes on castle towers
+   for v in 0..3{
+    let va=idx as f32*1.4+v as f32*2.1;
+    let vd=forward(va);
+    let vr=Quat::from_rotation_y(-va);
+    let ivy_y=0.9+v as f32*(ht*0.26);
+    self.add(IVY,p+vd*(rad*0.84)+Y*ivy_y,vec3(0.55,1.35,0.45),vr,[0x347c48,0x4ea344,0x67b84a][v]);
+   }
    if idx%2==1{self.flush_static();}
   }
 
@@ -533,10 +563,11 @@ impl Graphics{
       let y_can=if j==6{ht+1.35}else{ht+u.cos()*0.45+0.4};
       let crown=p+lean+forward(u)*r_can+Y*y_can;
       self.rod(p+Y*(ht*0.54),crown,0.13,0x734028);
-      self.ball_lod(crown,vec3(1.56,1.22,1.56),greens[(i+j)%6]);
-      for n in 0..3 {
-          let leaf=crown+forward(u+n as f32*2.1)*1.07+Y*(0.42+0.4*(u+n as f32).sin());
-          self.ball_tiny(leaf,vec3(0.94,0.62,0.86),greens[(i+j+n+1)%6]);
+      let c_rot=Quat::from_rotation_y(u*1.3+i as f32)*Quat::from_rotation_x((u+j as f32).sin()*0.14);
+      self.add(FOLIAGE,crown-Y*0.45,vec3(1.58,1.25,1.58),c_rot,greens[(i+j)%6]);
+      for n in 0..2 {
+          let leaf=crown+forward(u+n as f32*2.6)*0.95+Y*(0.28+0.32*(u+n as f32).sin());
+          self.add(FOLIAGE,leaf-Y*0.25,vec3(0.95,0.72,0.95),Quat::from_rotation_y(u+n as f32),greens[(i+j+n+1)%6]);
       }
      }
     }
@@ -739,6 +770,42 @@ impl Graphics{
   let mz=(time*0.28+f*2.7).cos()*9.2;
   let my=1.1+((time*0.8+f*1.3).sin()*0.5+0.5)*2.4;
   self.ball_tiny(vec3(mx,my,mz),Vec3::splat(0.032),0xfff1c7);
+ }
+ // Wind Waker stylized moat wave glints & perimeter swirling wind ribbons (kept clear of crosshair)
+ for i in 0..16{
+  let a=i as f32*TAU/16.+time*0.18;
+  let r_w=13.2+2.6*((i as f32*1.7+time*0.6).sin()*0.5+0.5);
+  let wp=vec3(a.sin()*r_w,-0.38,-a.cos()*r_w);
+  let wdir=vec3(a.cos(),0.,a.sin());
+  let bi=self.ensure_batch(4,6);
+  let m=&mut self.batches[bi];
+  let w_col=Color::new(0.86,0.98,1.0,0.68);
+  let perp=vec3(a.sin(),0.,-a.cos())*0.16;
+  quad(m,[wp-wdir*0.95-perp,wp+wdir*0.95-perp,wp+wdir*0.95+perp,wp-wdir*0.95+perp],[Vec2::ZERO;4],w_col);
+ }
+ if view!=0||me.course.is_none(){
+  for g in 0..2{
+   let cyc=(time*0.38+g as f32*0.5).fract();
+   let ang=cyc*TAU+g as f32*PI;
+   let rad=11.6+1.2*(cyc*PI).sin();
+   let base_y=2.8+g as f32*1.1+(cyc*TAU).sin()*0.4;
+   let bi=self.ensure_batch(16,36);
+   let m=&mut self.batches[bi];
+   let off=m.vertices.len() as u16;
+   for s in 0..6{
+    let u=s as f32/5.;
+    let sa=ang-u*0.65;
+    let p=vec3(sa.sin()*rad,base_y+(u*PI*2.).sin()*0.22,-sa.cos()*rad);
+    let alpha=(u*PI).sin()*0.24*(cyc*PI).sin();
+    let wc=Color::new(0.95,0.99,1.0,alpha);
+    m.vertices.push(Vertex::new2(p-Y*0.07,Vec2::ZERO,wc));
+    m.vertices.push(Vertex::new2(p+Y*0.07,Vec2::ZERO,wc));
+   }
+   for s in 0..5u16{
+    let i0=off+s*2;
+    m.indices.extend_from_slice(&[i0,i0+1,i0+3,i0,i0+3,i0+2]);
+   }
+  }
  }
  if let Some(i)=me.course{self.trail(i,time)}
  self.anims.retain(|id,_|w.p.iter().any(|p|p.id==*id));

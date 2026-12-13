@@ -1,0 +1,7 @@
+foliage = loft([
+  (0.0, [(0.68*cos(i*pi/6), 0.68*sin(i*pi/6)) for i in range(12)]),
+  (0.28, [((0.95+0.15*cos(i*pi*2/3))*cos(i*pi/6), (0.95+0.15*cos(i*pi*2/3))*sin(i*pi/6)) for i in range(12)]),
+  (0.62, [((0.84+0.14*sin(i*pi*2/3))*cos(i*pi/6), (0.84+0.14*sin(i*pi*2/3))*sin(i*pi/6)) for i in range(12)]),
+  (0.88, [(0.48*cos(i*pi/6), 0.48*sin(i*pi/6)) for i in range(12)]),
+  (1.0, [(0.08*cos(i*pi/6), 0.08*sin(i*pi/6)) for i in range(12)])
+])
