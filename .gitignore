@@ -6,3 +6,5 @@ network-test.txt
 test-*.png
 *.tmp
 .env*
+/motion.json
+*.fbx

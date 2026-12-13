@@ -76,11 +76,6 @@ impl Graphics {
         let stride = anim.stride_phase.cos() * blend * (1. - anim.air_blend);
         let rise = 0.007 * clock.sin() + 0.036 * stride * stride - p.low - anim.land_squash;
         let hip = p.pos + Y * (0.88 + rise);
-        let chest = root
-            * Quat::from_rotation_y(-0.16 * stride)
-            * Quat::from_rotation_x(0.16 * dir.y * blend - 0.34 * p.low - 0.18 * anim.land_squash)
-            * Quat::from_rotation_z(-dir.x * 0.07 + anim.yaw_vel * 0.012);
-        let pt = |x, y, z| hip + chest * vec3(x, y, z);
         let item = if p.course.is_some() {
             0
         } else if p.enemy == 0 && p.id != 0 {
@@ -88,11 +83,40 @@ impl Graphics {
         } else {
             p.weapon()
         };
+        let pose = motion::pose(p, anim, t, blend, run, item);
+        let tilt = pose.map_or(I, |bones| {
+            Quat::from_rotation_arc(Y, bones[0]).slerp(I, 0.5)
+        });
+        let chest = root
+            * tilt
+            * Quat::from_rotation_y(-0.16 * stride)
+            * Quat::from_rotation_x(0.16 * dir.y * blend - 0.34 * p.low - 0.18 * anim.land_squash)
+            * Quat::from_rotation_z(-dir.x * 0.07 + anim.yaw_vel * 0.012);
+        let pt = |x, y, z| hip + chest * vec3(x, y, z);
         let mut grip = Vec3::ZERO;
         for side in [-1., 1.] {
             let (foot, lift, phase) =
                 Self::foot_local(anim, dir, blend, run, 0., p.vel.y / 9., side);
-            let foot = p.pos + root * (foot - Y * 0.022);
+            let index = if side > 0. { 5 } else { 1 };
+            let mut foot = foot - Y * 0.022;
+            if let Some(bones) = pose {
+                // Keep planted feet on the floor and preserve lateral separation on strafes.
+                let reach = (bones[index + 2] + bones[index + 3]) * 0.412;
+                let air = anim.air_blend;
+                let weight = 0.62 * (air + (1. - air) * blend * (-dir.y).max(0.));
+                let target = vec3(
+                    side * (0.089 + side * reach.x).clamp(0.07, 0.24),
+                    (0.88 + rise + reach.y).max(0.083),
+                    reach.z.clamp(-0.39, 0.39),
+                );
+                let planted = phase >= PI;
+                let height = foot.y;
+                foot = foot.lerp(target, weight);
+                if planted {
+                    foot.y = height + (foot.y - height) * air;
+                }
+            }
+            let foot = p.pos + root * foot;
             let thigh = hip + root * vec3(0.089 * side, 0., 0.);
             let span = foot - thigh;
             let bend = (0.422_f32.powi(2) - span.length_squared() * 0.25)
@@ -156,6 +180,29 @@ impl Graphics {
                 )
             };
             let elbow = (shoulder + wrist) * 0.5 + chest * vec3(side * 0.067, -0.054, 0.115);
+            let (elbow, wrist) = match pose {
+                Some(bones) if !p.blocking && !(item == 2 && p.charge > 0.) => {
+                    let upper = root * bones[index];
+                    let lower = root * bones[index + 1];
+                    // Retain the authored grip for equipped tools and blend into the cut.
+                    let weight = if side < 0. || item == 0 {
+                        0.94
+                    } else if item == 1 {
+                        0.31 + 0.36 * swing
+                    } else {
+                        0.16
+                    };
+                    let elbow = shoulder
+                        + (elbow - shoulder)
+                            .lerp(upper * 0.275, weight)
+                            .normalize_or_zero()
+                            * 0.275;
+                    let target = shoulder + upper * 0.275 + lower * 0.255;
+                    let forearm = (wrist.lerp(target, weight) - elbow).normalize_or_zero();
+                    (elbow, elbow + forearm * 0.255)
+                }
+                _ => (elbow, wrist),
+            };
             self.taper(shoulder, elbow, 0.086, 0.059, silk);
             self.taper(shoulder, shoulder.lerp(elbow, 0.52), 0.102, 0.094, coat);
             self.taper(

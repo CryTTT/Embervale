@@ -399,6 +399,11 @@ fn main(){
  if frame==40{
      assert!(s.visible.get(s.id).unwrap().pos.y>1.);
      get_screen_data().export_png("test-jump.png");
+     s.view=2
+ }
+ if frame==65{
+     assert!(s.visible.get(s.id).unwrap().attack>0.);
+     get_screen_data().export_png("test-crosscut.png");
      s.view=0
  }
  if frame==66{

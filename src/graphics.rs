@@ -1,6 +1,7 @@
 mod sky;
 mod toon;
 mod characters;
+mod motion;
 use macroquad::prelude::*;
 use crate::game::*;
 use std::collections::HashMap;
@@ -132,7 +133,7 @@ impl AnimState{
   let horiz_speed=self.smooth_vel.length();
   let ground_factor=1.-self.air_blend*0.85;
   if horiz_speed>0.06{
-   self.stride_phase=(self.stride_phase+horiz_speed*4.425*dt*ground_factor).rem_euclid(TAU);
+   self.stride_phase=(self.stride_phase+horiz_speed*motion::cadence(horiz_speed)*dt*ground_factor).rem_euclid(TAU);
   }else{
    let nearest=if self.stride_phase<PI{0.}else{TAU};
    self.stride_phase+=(nearest-self.stride_phase)*(1.-(-8.*dt).exp());

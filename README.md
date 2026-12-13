@@ -69,3 +69,25 @@ To regenerate models with Sculta on PATH, run .\Build-Models.ps1 and rebuild.
 Codex maintains gameplay, networking, server simulation, movement, input, matchmaking, and engine integration on main. Gemini develops graphics, animation, terrain, lighting and assets in the separate gemini/graphics worktree. Keep renderer changes in src/graphics.rs, dedicated graphics modules, models/ and assets/. Coordinate changes to shared types, module registration, dependency files or build scripts before editing. Codex integrates reviewed milestones into main. Never force-push.
 
 The renderer receives an interpolated Hero. Position uses Y up. Gait accumulates from horizontal travel in radians. A blocked axis stops contributing to movement. Use matching client and server builds. The live menu draws the same models as the arena. See [COLLABORATION.md](COLLABORATION.md) for the local mailbox.
+
+## Local character motion
+
+The packaged Windows build embeds the local motion bake. Clean checkouts use the procedural poses until you bake the clips. In Mixamo use Default Character, FBX Binary, Without Skin, 30 fps and no keyframe reduction. Leave trim and speed at defaults and In Place off. Use these exact variants because the frame ranges in `bake_motion.py` follow their timing.
+
+| Clip | Mixamo description | Frame intervals |
+| --- | --- | --- |
+| Breathing Idle | Breathing Idle | 298 |
+| Walking | Walking With A Swagger | 31 |
+| Running | Running With Intention | 21 |
+| Standing Jump | Jumping And Landing In Place | 71 |
+| Sword And Shield Slash | Sword And Shield Cross Slash | 50 |
+
+Run from the repository root with Python 3.11 and the normal Rust build environment.
+
+```powershell
+python -m pip install ufbx==0.0.5
+python bake_motion.py "$env:USERPROFILE/Downloads"
+cargo build --release --locked
+```
+
+Keep FBXs and the generated motion.json local. The game uses limb directions, discards root travel, anchors planted feet and blends the first cut into the sword arm. First-person hands, blocking and bow draw retain their custom poses. Use F5 or V to inspect the full body.
