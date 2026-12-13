@@ -147,6 +147,8 @@ impl AnimState{
   landed
  }
 }
+#[derive(Clone,Copy,Default)]
+struct Puff{pos:Vec3,vel:Vec3,age:f32,life:f32,sz:f32}
 struct StaticBatch{mesh:Mesh,center:Vec3,radius:f32}
 pub struct Graphics{
  parts:Vec<Shape>,
@@ -157,6 +159,8 @@ pub struct Graphics{
  toon:toon::Toon,
  floor:Mesh,
  anims:HashMap<u32,AnimState>,
+ puffs:[Puff;24],
+ puff_idx:usize,
  last_time:f32,
  building:bool,
  bench_on:bool,
@@ -204,7 +208,7 @@ impl Graphics{
      }
  }
  let bench_on=std::env::var_os("EMBER_BENCH").is_some();
- let mut s=Self{parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,toon,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
+ let mut s=Self{parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,toon,floor,anims:HashMap::new(),puffs:[Puff::default();24],puff_idx:0,last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
  s.terrain();s.flush_static();s.building=false;s.begin_batches();s
  }
  fn begin_batches(&mut self){
@@ -306,7 +310,9 @@ impl Graphics{
   for (pts,n) in faces{
    let p=pts.map(|v|at+v);
    let c=Self::lit_color(at,n,tint,tone,haze_on);
-   quad(m,p,[Vec2::ZERO;4],c);
+   let start=m.vertices.len() as u16;
+   for j in 0..4{m.vertices.push(vtx(p[j],Vec2::ZERO,c,n,0.12))}
+   for v in [0,1,2,0,2,3]{m.indices.push(start+v)}
   }
  }
  fn soft_shadow(&mut self,pos:Vec3,rx:f32,rz:f32,alpha:f32){
@@ -338,7 +344,34 @@ impl Graphics{
    m.indices.extend_from_slice(&tri);
   }
  }
- fn grass_tuft(&mut self,pos:Vec3,ang:f32,h:f32){
+  fn spawn_puff(&mut self,pos:Vec3,vel:Vec3,sz:f32,life:f32){
+   self.puffs[self.puff_idx]=Puff{pos,vel,age:0.,life,sz};
+   self.puff_idx=(self.puff_idx+1)%24;
+  }
+  fn slash_arc(&mut self,center:Vec3,rot:Quat,prog:f32,col:u32){
+   let bi=self.ensure_batch(14,30);
+   let m=&mut self.batches[bi];
+   let off=m.vertices.len() as u16;
+   let tint=color(col);
+   let alpha=(prog*PI).sin()*0.62;
+   let sweep_start=-0.95+prog*1.35;
+   for s in 0..7{
+    let u=s as f32/6.;
+    let a=sweep_start-u*1.15;
+    let dir=rot*vec3(a.sin(),0.15-u*0.25,-a.cos());
+    let edge_fade=(u*PI).sin();
+    let c=Color::new(tint.r,tint.g,tint.b,alpha*edge_fade);
+    let r_in=0.58+0.08*u;
+    let r_out=1.08+0.12*edge_fade;
+    m.vertices.push(vtx(center+dir*r_in,Vec2::ZERO,c,Y,0.3));
+    m.vertices.push(vtx(center+dir*r_out,Vec2::ZERO,Color::new(1.,0.98,0.9,alpha*edge_fade),Y,0.3));
+   }
+   for s in 0..6u16{
+    let i0=off+s*2;
+    m.indices.extend_from_slice(&[i0,i0+1,i0+3,i0,i0+3,i0+2]);
+   }
+  }
+  fn grass_tuft(&mut self,pos:Vec3,ang:f32,h:f32){
   let bi=self.ensure_batch(6,6);
   let m=&mut self.batches[bi];
   let off=m.vertices.len() as u16;
@@ -417,8 +450,8 @@ impl Graphics{
    }
    // Sculpted stone gateway arch at each cardinal courtyard entrance
    let arch_rot=Quat::from_rotation_y(-angle);
-   self.add(ARCH,dir*10.75+Y*1.52,vec3(1.98,1.58,0.68),arch_rot,0xe7d2a7);
-   self.add(GEM,dir*10.75+Y*3.12,vec3(0.14,0.24,0.14),arch_rot,GOLD);
+   self.add(ARCH,dir*10.75+Y*1.42,vec3(1.62,1.38,0.68),arch_rot,0xe7d2a7);
+   self.add(GEM,dir*10.75+Y*2.86,vec3(0.14,0.22,0.14),arch_rot,GOLD);
 
    for k in -5i32..=5{
     let a=dir*10.75+right*(k as f32*2.);
@@ -452,7 +485,7 @@ impl Graphics{
   let segs=64usize;
   let rings:[f32;6]=[12.2,17.2,23.5,34.0,47.0,63.0];
   let hill_h=|r:f32,ang:f32|->f32{
-   if r<17.4{-0.42}
+   if r<17.4{-0.22}
    else if r<24.0{0.25+0.35*(ang*3.).sin()+0.20*(ang*5.).cos()}
    else if r<35.0{0.9+0.9*(ang*4.+0.5).sin()+0.5*(ang*7.).cos()}
    else if r<48.0{1.8+1.4*(ang*3.-0.4).sin()+0.8*(ang*6.).cos()}
@@ -489,7 +522,10 @@ impl Graphics{
      let n=if n.y<0.{-n}else{n};
      let tone=ring_col(r1,(h10+h11)*0.5);
      let c=Self::lit_color((p[0]+p[2])*0.5,n,color(tone),tone,haze_on);
-     quad(m,p,[Vec2::ZERO;4],c);
+     let uv_tag=if r0<17.0{vec2(-2.,0.)}else{Vec2::ZERO};
+     let start=m.vertices.len() as u16;
+     for j in 0..4{m.vertices.push(vtx(p[j],uv_tag,c,n,0.06))}
+     for v in [0,1,2,0,2,3]{m.indices.push(start+v)}
     }
    }
    self.flush_static();
@@ -607,16 +643,20 @@ impl Graphics{
     let s=1.65+(i as f32*1.3).sin().abs()*0.95;
     self.add(TREE,p,vec3(s,s*3.0,s),I,[0x24705a,0x1f624e,0x2b7556][i%3]);
    }
-   // Wind-swept meadow grass tufts across the emerald valley hills (GPU-animated in toon.rs)
+   // Wind-swept meadow grass tufts & wildflowers across the emerald valley hills (GPU-animated in toon.rs)
    let ang_start=q as f32*PI*0.5+0.12;
    let ang_end=(q+1) as f32*PI*0.5-0.12;
-   for g in 0..56{
-    let u=g as f32/55.;
-    let ang=ang_start+(ang_end-ang_start)*u+((g as f32*3.7).sin()*0.02);
-    let r_g=17.8+((g as f32*2.9).cos()*0.5+0.5)*7.2;
+   for g in 0..100{
+    let u=g as f32/99.;
+    let ang=ang_start+(ang_end-ang_start)*u+((g as f32*3.7).sin()*0.025);
+    let r_g=17.6+((g as f32*2.9).cos()*0.5+0.5)*8.4;
     let gp=vec3(ang.sin()*r_g,hill_h(r_g,ang)-0.04,-ang.cos()*r_g);
-    let gh=0.45+((g as f32*5.1).sin()*0.5+0.5)*0.45;
+    let gh=0.44+((g as f32*5.1).sin()*0.5+0.5)*0.48;
     self.grass_tuft(gp,ang+g as f32*1.1,gh);
+    if g%5==0{
+     let f_col=[0xffdc5e,0x8ae2ff,0xff8b94,0xfff3d1][(g/5)%4];
+     self.ball_tiny(gp+Y*(gh*0.72),Vec3::splat(0.085),f_col);
+    }
    }
    self.flush_static();
   }
@@ -800,13 +840,24 @@ impl Graphics{
  for sx in [-10.75,10.75]{for sz in [-10.75,10.75]{
   let pulse=0.11+0.025*(time*7.5+sx+sz).sin();
   self.ball_tiny(vec3(sx,2.02,sz),Vec3::splat(pulse),0xffc857);
+  // Warm golden lantern glow halo
+  let bi=self.ensure_batch(4,6);
+  let m=&mut self.batches[bi];
+  let hc=Color::new(1.,0.82,0.42,0.22);
+  let lp=vec3(sx,2.02,sz);
+  let r_h=0.34;
+  quad(m,[lp-right*r_h-up*r_h,lp+right*r_h-up*r_h,lp+right*r_h+up*r_h,lp-right*r_h+up*r_h],[Vec2::ZERO;4],hc);
  }}
- for i in 0..16{
-  let f=i as f32;
-  let mx=(time*0.35+f*1.9).sin()*9.2;
-  let mz=(time*0.28+f*2.7).cos()*9.2;
-  let my=1.1+((time*0.8+f*1.3).sin()*0.5+0.5)*2.4;
-  self.ball_tiny(vec3(mx,my,mz),Vec3::splat(0.032),0xfff1c7);
+ // Wind-carried golden-green leaves & blossom petals drifting across the courtyard
+ for i in 0..24{
+  let fi=i as f32;
+  let cyc=(time*0.14+fi*0.17).fract();
+  let drift=-10.5+cyc*21.0;
+  let mx=drift+(time*1.3+fi*2.1).sin()*1.4;
+  let mz=(fi*2.3-10.0)+(time*1.1+fi*1.7).cos()*1.8;
+  let my=0.9+((time*1.6+fi*1.3).sin()*0.5+0.5)*2.6;
+  let col=[0xfff1c7,0xffb3c1,0xa8e05f,0xffe07d][i%4];
+  self.add(ORB_TINY,vec3(mx,my,mz),vec3(0.052,0.014,0.028),Quat::from_rotation_y(time*2.+fi)*Quat::from_rotation_z(time*1.5),col);
  }
  // Wind Waker stylized moat wave glints & perimeter swirling wind ribbons (kept clear of crosshair)
  for i in 0..16{
@@ -852,7 +903,15 @@ impl Graphics{
   let mut anim=self.anims.remove(&p.id).unwrap_or_default();
   let mut local=p.clone();
   local.pos.y-=p.floor_height();
-  anim.step(&local,dt);
+  let landed=anim.step(&local,dt);
+  if landed{
+   for k in 0..4{
+    let a=k as f32*PI*0.5+0.4;
+    self.spawn_puff(p.pos+Y*0.08,vec3(a.cos()*1.4,0.55,a.sin()*1.4),0.16,0.34);
+   }
+  }else if anim.smooth_vel.length()>4.6&&local.pos.y<=0.02&&((time*12.) as u32)%3==0&&p.id==me.id{
+   self.spawn_puff(p.pos+Y*0.06,vec3(-p.vel.x*0.15,0.42,-p.vel.z*0.15),0.11,0.26);
+  }
   if p.course.is_some(){
      if local.pos.y>=0.{self.soft_shadow(vec3(p.pos.x,p.floor_height()+0.01,p.pos.z),0.35,0.29,0.3)}
   }else{
@@ -865,7 +924,30 @@ impl Graphics{
   }
   self.soft_shadow(vec3(p.pos.x,0.012,p.pos.z),0.56*shadow_scale,0.44*shadow_scale,shadow_alpha);
   }
-  if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){self.hero(p,&anim,time,p.id==me.id)}
+  if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){
+   self.hero(p,&anim,time,p.id==me.id);
+   // Cel-shaded sword slash arc, bow charge sparkles & starburst hit sparks
+   if p.attack>0.{
+    let prog=1.-(p.attack/0.22).clamp(0.,1.);
+    let arc_col=[0x5ae6ff,0x7cff7a,0xc97aff,0xff6b57][p.skin.min(3)];
+    self.slash_arc(p.pos+Y*1.05,Quat::from_rotation_y(-p.yaw),prog,arc_col);
+   }
+   if p.charge>0.2{
+    for k in 0..3{
+     let a=time*6.+k as f32*TAU/3.;
+     let sp=p.pos+Y*1.18+Quat::from_rotation_y(-p.yaw)*vec3(0.26+a.cos()*0.14,a.sin()*0.14,-0.45);
+     self.ball_tiny(sp,Vec3::splat(0.032*p.charge),0x8cf4ff);
+    }
+   }
+   if p.id!=me.id&&p.flash>0.29{
+    let d=(0.5-p.flash)*3.5;
+    for k in 0..6{
+     let ang=k as f32*TAU/6.+p.flash*5.;
+     let sp=p.pos+Y*1.12+vec3(ang.cos()*d,ang.sin()*0.45*d,ang.sin()*d);
+     self.add(GEM,sp,Vec3::splat(0.065),Quat::from_rotation_z(ang)*Quat::from_rotation_y(time*4.),if p.crit{GOLD}else{SNOW});
+    }
+   }
+  }
   self.anims.insert(p.id,anim);
   if let Some((o,_,item,_))=p.drop{self.weapon(o+Y*(0.25+0.07*(time*3.).sin()),Quat::from_rotation_y(time),item,0.,0.55)}
  }
@@ -907,7 +989,17 @@ impl Graphics{
  }
  if item==3{self.line_to_float(anchor+r*vec3(0.,0.54,-0.0594),me);}
  }
- for m in &self.batches[..self.active_batches]{draw_mesh(m)}
+  // Update & render stylized cel-shaded dust puffs
+  for i in 0..24{
+   if self.puffs[i].life<=0.{continue}
+   self.puffs[i].age+=dt;
+   if self.puffs[i].age>=self.puffs[i].life{self.puffs[i].life=0.;continue}
+   let ppos=self.puffs[i].pos+self.puffs[i].vel*self.puffs[i].age;
+   let u=self.puffs[i].age/self.puffs[i].life;
+   let s=self.puffs[i].sz*(0.7+u*1.1)*(1.-u*0.65);
+   self.ball_tiny(ppos,Vec3::splat(s),SNOW);
+  }
+  for m in &self.batches[..self.active_batches]{draw_mesh(m)}
  self.toon.end();
  if self.bench_on{
   self.bench_ring[self.bench_len%60]=get_frame_time();

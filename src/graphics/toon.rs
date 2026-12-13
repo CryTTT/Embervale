@@ -26,7 +26,7 @@ impl Toon {
 
                 void main() {
                     vec3 pos = position;
-                    if (texcoord.x < -0.5) {
+                    if (texcoord.x < -0.5 && texcoord.x > -1.5) {
                         float w = texcoord.y;
                         float gust = sin(Time * 2.4 + pos.x * 0.38 + pos.z * 0.31) * 0.7
                                    + sin(Time * 4.1 + pos.x * 0.85 - pos.z * 0.5) * 0.3;
