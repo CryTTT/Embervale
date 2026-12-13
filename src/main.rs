@@ -1,5 +1,5 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
-mod course;mod audio;mod game;mod net;mod graphics;mod ui;
+mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
 use macroquad::prelude::*;
 use macroquad::camera::Camera;
 use bevy::prelude::{App,Plugin,Update,IntoSystemConfigs,NonSendMut,Commands,Entity,Component,Query};
@@ -12,13 +12,13 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 #[derive(PartialEq,Clone,Copy)]
 enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
 struct Client{
- ui:Ui,gfx:Graphics,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
+ ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
  controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,double:bool,fov:f32,smoke:bool,smoke_frame:u32,sensitivity:f32,local_swing:f32,silent:bool,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui::image(include_bytes!("../assets/arena.png")));
- Self{ui,gfx,actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,double:false,fov:0.,smoke:false,smoke_frame:0,sensitivity:1.,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
+ Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,double:false,fov:0.,smoke:false,smoke_frame:0,sensitivity:1.,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
@@ -112,7 +112,11 @@ fn input(mut state:NonSendMut<Client>){
      c.z=if (7..=58).contains(&frame){1.}else{0.};
      c.sprint=true;
      c.jump=frame==25;
-     c.attack=frame==60;
+     if frame>=148{
+         c.sprint=false;
+         c.z=if (152..=171).contains(&frame){1.}else{0.};
+     }
+     c.attack=matches!(frame,60|148|181);
      c.hold=(73..83).contains(&frame)||frame==110;
      return
  }
@@ -139,7 +143,7 @@ fn simulation(mut state:NonSendMut<Client>){
          s.local_swing=0.22
      }
  }
- let edge=[K::W,K::S,K::A,K::D,K::LeftControl,K::LeftShift,K::Space].into_iter()
+ let edge=s.actual.get(s.id).is_some_and(|p|p.enemy!=0 && p.input.slot!=s.controls.slot) || [K::W,K::S,K::A,K::D,K::LeftControl,K::LeftShift,K::Space].into_iter()
      .any(|k|is_key_pressed(k)||is_key_released(k))
      ||is_mouse_button_pressed(MouseButton::Right)||is_mouse_button_released(MouseButton::Right);
  let send=s.net.is_none()||get_time()>=s.next_send||s.controls.attack||s.controls.drop||edge;
@@ -186,7 +190,10 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
  if s.net.is_some(){
  // Predict one render interval with the same acceleration and air control as the host.
  // Keep combat, damage and the final position authoritative on the server.
- let prediction=if me && p.result==0 {
+ let prediction=if p.flash>old.flash {
+     // Start from the server launch velocity, never blend it with a stale jump.
+     p.pos
+ }else if me && p.result==0 {
      let mut predicted=old.clone();
      predicted.input=s.controls;
      predicted.walk(dt);
@@ -250,18 +257,18 @@ fn render(mut state:NonSendMut<Client>){
  let Some(me)=s.visible.get(s.id).cloned()else{return};
  let lobby=me.enemy==0;
  let cam=s.gfx.render(&s.visible,&me,s.view,now as f32,s.fov);
+ s.horizon.draw(&cam,me.course.is_some(),now as f32);
  let u=&s.ui;
+ if lobby{
  for p in &s.visible.p{
- if p.id==s.id||p.course.is_some()!=me.course.is_some()||if lobby{p.enemy!=0}else{p.id!=me.enemy}{continue}
+ if p.id==s.id||p.course.is_some()!=me.course.is_some()||p.enemy!=0{continue}
  let clip=cam.matrix()*(p.pos+vec3(0.,2.54,0.)).extend(1.);
  if clip.w<0.1{continue}
  let xy=clip.xy()/clip.w;
  let x=((xy.x+1.)*w*0.5-u.x)/u.s;let y=((1.-xy.y)*h*0.5-u.y)/u.s;
  if y<110.{continue}
- u.frame(x-74.,y-18.,148.,32.,NIGHT,0x5e7292);u.label(&p.name,x,y-2.,23.,if lobby{GOLD}else{CREAM});
- if p.flash>0.18{u.label(if p.crit{"Critical!"}else{"Hit!"},x+95.,y-25.,31.,GOLD)}
+ u.frame(x-74.,y-18.,148.,32.,NIGHT,0x5e7292);u.label(&p.name,x,y-2.,23.,GOLD);
  }
- if lobby{
  u.frame(28.,28.,328.,86.,NIGHT,GOLD);
  let place=if let Some(step)=me.course{format!("Sky Trail    {step} / {}",course::FINISH)}else{"Embervale Plaza".to_string()};
  u.text(&place,48.,55.,30.,GOLD,false);
@@ -278,30 +285,9 @@ fn render(mut state:NonSendMut<Client>){
  u.label(if me.course.is_some(){"G   Plaza      C   Checkpoint"}else{"G   Sky Trail   /   120 jumps"},640.,50.,22.,GOLD);
  u.label(if me.course.is_some(){"Ctrl + W   Sprint      Space   Jump      Follow the arrows to gold gates"}else if s.net.is_some(){"F   Challenge     P   Players     T   Chat     V   Camera     Esc   Menu"}else{"WASD   Move     Space   Jump     V   Camera     Esc   Menu"},640.,671.,23.,CREAM);
  }else{
- for (j,p) in [Some(&me),s.visible.get(me.enemy)].iter().enumerate(){
- if let Some(p)=p{
- let x=if j==0{218.}else{728.};u.frame(x,27.,334.,71.,NIGHT,GOLD);
- u.text(&p.name,x+17.,45.,25.,CREAM,false);u.label(&p.hp.to_string(),x+298.,45.,24.,CREAM);
- u.hearts(x+18.,62.,p.hp,p.flash);
- }}
- u.frame(564.,27.,152.,71.,NIGHT,GOLD);
- u.label(MODES[me.mode],640.,49.,18.,CREAM);
- let status=if me.blocking{"BLOCK"}else if me.running{"SPRINT"}else if me.low>0.12{"SNEAK"}else if me.charge>0.{"DRAW"}else{"DUEL"};
- u.label(status,640.,78.,20.,GOLD);
- u.frame(380.,627.,520.,67.,NIGHT,0x6585ae);
- for i in 0..9{
- let x=388.+i as f32*56.;u.frame(x,634.,54.,53.,BLUE,if i==s.controls.slot{GOLD}else{0x465d77});
- u.text(&(i+1).to_string(),x+3.,642.,12.,CREAM,false);
- if me.gear[i]!=0{u.icon(match me.gear[i]{1=>2,3=>3,_=>1},x+30.,662.,44.)}
+ u.duel_hud(&me,s.visible.get(me.enemy),s.controls.slot);
  }
- if me.charge>0.{u.rect(577.,392.,126.,9.,NIGHT);u.rect(580.,394.,me.charge*120.,5.,GOLD)}
- let waiting=s.visible.get(me.enemy).is_some_and(|p|p.waiting);
- u.rect(437.,591.,406.,30.,NIGHT);u.label(if waiting{"Move or attack to start practice"}else if me.blocking{"Blocking"}else if me.weapon()==1{"Left click to strike    /    Right click to block"}else if me.weapon()==2{"Hold right click to draw    /    Release to fire"}else if me.weapon()==3{"Right click to cast or retract"}else{"Empty hand"},640.,607.,21.,CREAM);
- }
- if me.flash>0.26{draw_rectangle_lines(0.,0.,w,h,23.,Color::new(1.,0.14,0.08,0.62))}
- if s.view!=2{for (width,col) in [(4.,BLACK),(2.,WHITE)]{
- draw_line(w*0.5-9.,h*0.5,w*0.5+9.,h*0.5,width,col);draw_line(w*0.5,h*0.5-9.,w*0.5,h*0.5+9.,width,col)
- }}
+ if s.view!=2{u.reticle(s.visible.get(me.enemy));}
  if s.until>now{u.frame(462.,121.,356.,43.,NIGHT,BLUE);u.label(&s.toast,640.,143.,22.,GOLD)}
  if me.result!=0{
  let rival=s.actual.get(me.enemy).filter(|p|p.enemy==s.id && p.result!=0);
@@ -425,7 +411,19 @@ fn main(){
      assert!(s.visible.get(s.id).unwrap().course.is_none());
      s.solo(false);s.cmd(Cmd::Course);
  }
- if frame==145{assert_eq!(s.visible.get(s.id).unwrap().course,Some(0));break}
+ if frame==145{
+     assert_eq!(s.visible.get(s.id).unwrap().course,Some(0));
+     s.view=0;s.solo(true);
+     // Stationary sparring partner. Walk into range after the first knockback.
+     s.actual.p[1].pos.z=4.2;
+     s.actual.p[1].bot=false;
+     s.actual.p[1].waiting=false;
+ }
+ if frame==185{
+     assert_eq!(s.actual.p[1].hp,88);
+     assert_eq!(s.actual.p[0].combo,2);
+     get_screen_data().export_png("test-combo.png");break
+ }
  s.smoke_frame=frame+1;
  frame+=1
  }

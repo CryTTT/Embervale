@@ -22,7 +22,7 @@ After a match, press **R** to replay against the bot or request a rematch with y
 | Jump | Space |
 | Attack | Left click |
 | Block or draw bow | Hold right click, release to shoot |
-| Select slot, inventory, drop | 1–9 or wheel, E, Q |
+| Select slot, inventory, drop | 1â€“9 or wheel, E, Q |
 | Change camera | F5 or V |
 | Chat and player list | T or Enter, Tab |
 | Fullscreen, sound, menu | F11, B, Esc |
@@ -40,6 +40,10 @@ The bot waits for movement, a jump, an attack or a guard input. Looking around i
 In Classic Duel, use **1** for the sword, **2** for the bow and **3** for the fishing rod. Right-click with the rod to cast or reel in. A successful cast briefly pushes an unguarded opponent without dealing damage. Switching slots retracts the line. Block with the sword itself.
 
 Aim at the opponent with the crosshair. Each left click attempts a strike. A successful sprint hit spends the sprint bonus. Hold Ctrl and briefly release and press W again, tap S, or briefly block and release to set up the next sprint hit. Holding guard reduces damage and prevents repeated strikes. Time a falling hit for a critical. A half-second damage window prevents repeated equal hits. A stronger hit during that window deals the difference.
+
+Your hearts are above the hotbar and the opponent's health is at the top. A brief diagonal marker confirms a hit. Gold marks a critical. Two consecutive hits start a combo display. A counterhit, simultaneous trade, or two seconds without another hit clears the streak. The counter does not multiply damage.
+
+The host updates knockback velocity at 20 Hz while moving players and checking contact at 120 Hz. A sprint hit adds a push along your aim to the base push away from you. At full draw, arrows leave at 60 world units per second. Use the same build for all players.
 
 This is Embervale's original combat model with 100 HP and custom equipment balance. It is tuned for a classic 1.8-style feel. Use matching builds for multiplayer.
 

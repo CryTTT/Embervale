@@ -1,6 +1,6 @@
 use macroquad::prelude::*;
 use crate::graphics::color as c;
-use crate::game::MODES;
+use crate::game::{Hero,MODES};
 pub const CREAM:u32=0xfff5d8;
 pub const GOLD:u32=0xffd372;
 pub const NIGHT:u32=0x0b1428;
@@ -37,6 +37,77 @@ impl Ui{
              }
          }
          if filled>=8. {self.rect(left+4.,y+4.,4.,4.,0xffc5ab)}
+     }
+ }
+ pub fn duel_hud(&self,me:&Hero,rival:Option<&Hero>,slot:usize){
+     let panel=|x:f32,y:f32,w:f32,h:f32|{
+         draw_rectangle(self.x+x*self.s,self.y+y*self.s,w*self.s,h*self.s,Color::new(0.023,0.069,0.11,0.88));
+         self.rect(x,y,w,1.5,0xd2b079);
+     };
+     if let Some(enemy)=rival {
+         panel(470.,18.,340.,70.);
+         self.text(&enemy.name,488.,39.,23.,CREAM,false);
+         self.label(&format!("{} HP",enemy.hp),757.,39.,17.,GOLD);
+         self.hearts(491.,55.,enemy.hp,enemy.flash);
+         if enemy.waiting {
+             panel(468.,110.,344.,38.);
+             self.label("Move or attack to begin",640.,129.,21.,CREAM);
+         }
+     }
+     if me.combo>=2 && me.combo_time>0. {
+         panel(843.,32.,150.,42.);
+         self.label(&format!("{} HIT COMBO",me.combo),918.,52.,18.,GOLD);
+         self.rect(843.,72.,150.*me.combo_time/2.,2.,0x72efdf);
+     }
+     let status=if me.blocking{"Blocking"}else if me.running{"Sprinting"}else if me.low>0.12{"Sneaking"}else if me.charge>0.{"Drawing"}else{MODES[me.mode]};
+     panel(383.,585.,514.,103.);
+     self.hearts(395.,596.,me.hp,me.flash);
+     self.label(status,793.,607.,19.,CREAM);
+     for i in 0..9{
+         let x=391.+i as f32*55.6;
+         if i==slot{
+             self.rect(x,626.,52.,54.,GOLD);
+             self.rect(x+2.,628.,48.,50.,0x1d4951);
+         }else{self.rect(x,626.,52.,54.,0x18303e)}
+         self.text(&(i+1).to_string(),x+4.,635.,12.,if i==slot{GOLD}else{CREAM},false);
+         if me.gear[i]!=0{self.icon(match me.gear[i]{1=>2,3=>3,_=>1},x+28.,654.,42.)}
+     }
+     if me.charge>0.{
+         self.rect(589.,392.,102.,6.,NIGHT);
+         self.rect(590.,393.,100.*me.charge,4.,if me.charge>=0.999{0x7afcdb}else{GOLD});
+     }
+     if me.flash>0.23 {
+         let amount=(me.flash-0.23)/0.27;
+         for i in 0..18{
+             let t=i as f32/18.;
+             let width=3.*self.s;
+             let x=t*54.*self.s;
+             draw_rectangle_lines(x,x,screen_width()-2.*x,screen_height()-2.*x,width*2.,
+                 Color::new(0.94,0.12,0.11,0.48*amount*(1.-t).powi(2)));
+         }
+     }
+ }
+ pub fn reticle(&self,rival:Option<&Hero>){
+     let center=vec2(screen_width(),screen_height())*0.5;
+     let scale=self.s.clamp(0.8,2.);
+     let stroke=|v:Vec2,a:f32,b:f32,width:f32,tone:Color|{
+         let p=center+v*a*scale;
+         let q=center+v*b*scale;
+         draw_line(p.x,p.y,q.x,q.y,width*scale,tone);
+     };
+     for v in [Vec2::X,Vec2::Y,-Vec2::X,-Vec2::Y] {
+         stroke(v,2.,10.,3.4,c(NIGHT));
+         stroke(v,3.,9.,1.6,WHITE);
+     }
+     if let Some(target)=rival.filter(|p|p.flash>0.30) {
+         let t=(0.5-target.flash)*5.;
+         for v in [vec2(1.,1.),vec2(-1.,1.),vec2(1.,-1.),vec2(-1.,-1.)] {
+             let mut tone=if target.crit{c(GOLD)}else{c(0x95ffed)};
+             tone.a=1.-t*t;
+             stroke(v,6.+5.*t,13.+4.*t,4.,Color::new(0.04,0.09,0.12,tone.a*0.76));
+             stroke(v,6.+5.*t,13.+4.*t,2.,tone);
+         }
+         if target.crit {self.label("Critical",640.,411.,23.,GOLD)}
      }
  }
  pub fn fade(&self){draw_rectangle(0.,0.,screen_width(),screen_height(),Color::new(0.008,0.023,0.084,0.64))}

@@ -58,7 +58,7 @@ impl Hero{
  let b=1.-(-rate*dt).exp();
  self.vel.x+=(want.x-self.vel.x)*b;self.vel.z+=(want.z-self.vel.z)*b;
  let jump=std::mem::take(&mut self.jump_pending)||c.jump;
- if grounded&&jump{self.vel.y=8.65;if self.running{self.kb+=forward(c.yaw)*3.6}}
+ if grounded&&jump&&self.impact_time==0.{self.vel.y=8.65;if self.running{self.kb+=forward(c.yaw)*3.6}}
  let before=self.pos;
  if self.impact_time>0. {
      // Advance the launch at 20 Hz while the six substeps per tick keep rendering
@@ -819,5 +819,18 @@ mod tests {
         }
         for _ in 0..240{w.update(STEP)}
         assert_eq!(w.p[0].combo,0);
+    }
+
+    #[test]
+    fn counterhit_breaks_streak_and_held_jump_cannot_replace_launch() {
+        let mut w=close_duel();
+        w.p[0].input.attack=true;
+        w.update(STEP);
+        assert_eq!(w.p[0].combo,1);
+        w.p[1].input.jump=true;
+        w.p[1].input.attack=true;
+        w.update(STEP);
+        assert_eq!(w.p[1].vel.y,8.);
+        assert_eq!((w.p[0].combo,w.p[1].combo),(0,1));
     }
 }
