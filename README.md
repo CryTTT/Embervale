@@ -6,6 +6,10 @@ A native Windows fantasy dueling game built in Rust. Bevy 0.15.3 schedules gamep
 
 Run Embervale.exe. Select a mode and choose **Practice vs Bot** to play immediately. Matches open in first person and have no time limit. F5 or V cycles through first person, chase view and front view. The buttons beside the name switch heroes. Click the name to edit it.
 
+Open **Controls** on the title screen or press **Esc** in a match to drag the mouse sensitivity slider. It runs from 0% to 200% on a cubic scale. Reset returns it to 100%. Your preferences are stored in `%LOCALAPPDATA%/Embervale/controls.json`.
+
+Choose **Low lift** (default) for flatter knockback with no extra sprint lift or airborne relaunch. Choose **Classic 1.8** to restore the higher vertical impulses. Choose before entering practice or hosting. The host sets the profile for everyone. Standalone servers use Low lift unless started with `--server --classic-kb`.
+
 **Host Server** starts a multiplayer plaza on TCP port 39815. Friends choose **Join Server** and enter the reachable host address displayed in the plaza. On one PC, use 127.0.0.1 for a second client. A private LAN address works only on that network or a connected private network. Internet play requires a reachable host. No public matchmaking service is bundled.
 
 The host can also run Embervale.exe --server as a standalone process. The protocol uses plain TCP, guest names and unencrypted text chat. Use a trusted network. Closing the host ends its session.
@@ -17,12 +21,12 @@ After a match, press **R** to replay against the bot or request a rematch with y
 | Action | Input |
 | --- | --- |
 | Move and aim | WASD and mouse |
-| Mouse sensitivity | Minus or plus |
+| Mouse sensitivity | Controls or Esc slider, minus or plus |
 | Sprint or sneak | Ctrl or double W, Shift to sneak |
 | Jump | Space |
 | Attack | Left click |
 | Block or draw bow | Hold right click, release to shoot |
-| Select slot, inventory, drop | 1â€“9 or wheel, E, Q |
+| Select slot, inventory, drop | 1Ã¢â‚¬â€œ9 or wheel, E, Q |
 | Change camera | F5 or V |
 | Chat and player list | T or Enter, Tab |
 | Fullscreen, sound, menu | F11, B, Esc |

@@ -26,11 +26,11 @@ pub fn connect(addr:String,name:String,skin:usize)->Link{
  Link{tx,rx}
 }
 struct Client{id:u32,s:TcpStream,buf:Vec<u8>,out:Vec<u8>,seen:Instant,msg:Instant,bad:bool}
-pub fn host(port:u16)->std::io::Result<(u16,Sender<()>)>{
+pub fn host(port:u16,launch:Launch)->std::io::Result<(u16,Sender<()>)>{
  let l=TcpListener::bind(("0.0.0.0",port))?;l.set_nonblocking(true)?;let addr=l.local_addr()?.port();
  let (stop,rx)=mpsc::channel();
  thread::spawn(move||{
- let mut w=World::default();let mut clients:Vec<Client>=Vec::new();let mut id=0;
+ let mut w=World{launch,..Default::default()};let mut clients:Vec<Client>=Vec::new();let mut id=0;
  let mut frame=Instant::now();let mut prev=frame;let mut acc=0.;
  while rx.try_recv().is_err(){
  let now=Instant::now();
@@ -75,9 +75,16 @@ pub fn host(port:u16)->std::io::Result<(u16,Sender<()>)>{
  Ok((addr,stop))
 }
 pub fn check(){
- let (port,stop)=host(0).unwrap();let a=connect(format!("127.0.0.1:{port}"),"Rowan".into(),0);let b=connect(format!("127.0.0.1:{port}"),"Fox".into(),3);
+ let low=thread::spawn(||check_profile(Launch::Low));
+ let classic=check_profile(Launch::Classic);
+ let low=low.join().unwrap();
+ std::fs::write("network-test.txt",format!("Two-client tests passed for both hosts. Peak heights: Low {low:.3}, Classic {classic:.3}. Queued parkour, chat, challenge, accept, movement, hits, results and rematch passed.")).unwrap();
+}
+fn check_profile(launch:Launch)->f32{
+ let (port,stop)=host(0,launch).unwrap();let a=connect(format!("127.0.0.1:{port}"),"Rowan".into(),0);let b=connect(format!("127.0.0.1:{port}"),"Fox".into(),3);
  let recv=|l:&Link|l.rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
- let (x,_)=recv(&a);let (y,_)=recv(&b);
+ let (x,wa)=recv(&a);let (y,wb)=recv(&b);
+ assert_eq!((wa.launch,wb.launch),(launch,launch));
  a.tx.send(Cmd::Queue(0)).unwrap();
  a.tx.send(Cmd::Course).unwrap();
  let mut on_trail=false;
@@ -90,10 +97,10 @@ pub fn check(){
  let mut ok=false;
  for _ in 0..20{let (_,w)=recv(&b);if w.get(y).unwrap().invite==x&&!w.chat.is_empty(){ok=true;break}}
  assert!(ok);b.tx.send(Cmd::Accept).unwrap();
- let mut won=false;
+ let mut won=false;let mut peak=0.0_f32;
  for n in 0..1200{
  let (_,w)=recv(&a);let me=w.get(x).unwrap();
- if me.enemy!=0{assert!(me.course.is_none());let q=w.get(y).unwrap();let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.elapsed,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
+ if me.enemy!=0{assert!(me.course.is_none());let q=w.get(y).unwrap();peak=peak.max(q.pos.y);let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.elapsed,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
  b.tx.send(Cmd::Controls(Input::default())).unwrap();
  if me.result==1{won=true;break}
  }
@@ -119,5 +126,6 @@ pub fn check(){
          && a.result==0 && b.result==0 && a.mode==2 && b.mode==2);
  }
  let _=stop.send(());
- std::fs::write("network-test.txt","Two TCP clients connected. Queued parkour, chat, challenge, accept, movement, sword hits, victory and mutual rematch passed.").unwrap();
+ assert!(if launch==Launch::Low{peak>0.4 && peak<0.6}else{peak>1.0});
+ peak
 }

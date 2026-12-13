@@ -1,5 +1,5 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
-mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
+mod settings;mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
 use macroquad::prelude::*;
 use macroquad::camera::Camera;
 use bevy::prelude::{App,Plugin,Update,IntoSystemConfigs,NonSendMut,Commands,Entity,Component,Query};
@@ -13,12 +13,12 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
 struct Client{
  ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
- controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,double:bool,fov:f32,smoke:bool,smoke_frame:u32,sensitivity:f32,local_swing:f32,silent:bool,just_chat:bool,server_ip:String
+ controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,double:bool,fov:f32,smoke:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui::image(include_bytes!("../assets/arena.png")));
- Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,double:false,fov:0.,smoke:false,smoke_frame:0,sensitivity:1.,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
+ Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,double:false,fov:0.,smoke:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
@@ -26,14 +26,14 @@ impl Client{
  self.net=None;if let Some(h)=self.host.take(){let _=h.send(());}
  self.actual=World::default();self.visible=World::default();self.panel=Panel::Home;self.prev_enemy=u32::MAX;self.error.clear();self.controls=Input::default();self.until=0.;
  }
- fn solo(&mut self,duel:bool){self.home();self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Bot(self.mode))}}
+ fn solo(&mut self,duel:bool){self.home();self.actual.launch=self.settings.launch;self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Bot(self.mode))}}
  fn online(&mut self,host:bool){
  self.home();
  if host{
  self.server_ip=std::net::UdpSocket::bind("0.0.0.0:0").ok().and_then(|sock|{
  sock.connect("192.0.2.1:9").ok()?;Some(sock.local_addr().ok()?.ip().to_string())
  }).unwrap_or_else(||"localhost".into());
- match net::host(net::PORT){Ok((_,tx))=>self.host=Some(tx),Err(_)=>{self.error="Port 39815 is already in use".into();return}}}
+ match net::host(net::PORT,self.settings.launch){Ok((_,tx))=>self.host=Some(tx),Err(_)=>{self.error="Port 39815 is already in use".into();return}}}
  self.net=Some(net::connect(if host{"127.0.0.1".to_string()}else{self.addr.clone()},self.name.clone(),self.skin));self.panel=Panel::Wait;
  }
  fn fullscreen(&mut self){self.full=!self.full;set_fullscreen(self.full)}
@@ -56,6 +56,10 @@ impl Client{
 fn input(mut state:NonSendMut<Client>){
  let s=&mut *state;
  s.dt=if s.smoke{1./60.}else{get_frame_time().clamp(0.0001,0.1)};s.ui.resize();
+ if s.dragging && (!matches!(s.panel,Panel::Help|Panel::Pause)||is_key_pressed(K::Escape)) {
+     s.dragging=false;
+     if !s.smoke {s.settings.save()}
+ }
  s.just_chat=false;
  if is_key_pressed(K::B)&&matches!(s.panel,Panel::None|Panel::Home){s.silent=!s.silent;if !s.silent{audio::cue(0)}s.tell(if s.silent{"Sound off"}else{"Sound on"})}
  if is_key_pressed(K::F11){s.fullscreen()}
@@ -97,8 +101,9 @@ fn input(mut state:NonSendMut<Client>){
  else if me.enemy==0&&is_key_pressed(K::R){s.queue()}
  else if me.enemy==0&&is_key_pressed(K::M)&&!me.queue{s.mode=(s.mode+1)%3}
  if is_key_pressed(K::Minus)||is_key_pressed(K::Equal){
-     s.sensitivity=(s.sensitivity+if is_key_pressed(K::Equal){0.1}else{-0.1}).clamp(0.2,3.);
-     s.tell(&format!("Mouse sensitivity   {:.0}%",s.sensitivity*100.));
+     s.settings.percent=(s.settings.percent+if is_key_pressed(K::Equal){5.}else{-5.}).clamp(0.,200.);
+     if !s.smoke{s.settings.save()}
+     s.tell(&format!("Mouse sensitivity   {:.0}%",s.settings.percent));
  }
  if is_key_pressed(K::F5)||is_key_pressed(K::V){s.view=(s.view+1)%3;s.tell(["First person","Third person","Front view"][s.view as usize])}
  }else if s.panel==Panel::Inventory&&is_key_pressed(K::E){s.panel=Panel::None}
@@ -123,8 +128,9 @@ fn input(mut state:NonSendMut<Client>){
  if s.grab{
  let d=if s.wait>0{s.wait-=1;Vec2::ZERO}else{mouse_delta_position()};
  let axis=|a,b|is_key_down(a) as i32 as f32-is_key_down(b) as i32 as f32;
- c.yaw+=(-d.x*screen_width()*0.00122*s.sensitivity).clamp(-0.62,0.62)+axis(K::Right,K::Left)*s.dt*2.5;
- c.pitch=(c.pitch+(d.y*screen_height()*0.00122*s.sensitivity).clamp(-0.5,0.5)+axis(K::Up,K::Down)*s.dt*1.92).clamp(-1.36,1.36);
+ let gain=s.settings.radians_per_pixel()*0.5;
+ c.yaw+=(-d.x*screen_width()*gain)+axis(K::Right,K::Left)*s.dt*2.5;
+ c.pitch=(c.pitch+(d.y*screen_height()*gain)+axis(K::Up,K::Down)*s.dt*1.92).clamp(-1.36,1.36);
  c.z=axis(K::W,K::S);c.x=axis(K::D,K::A);
  if is_key_pressed(K::W){s.double=get_time()-s.last_w<0.35;s.last_w=get_time()}
  if !is_key_down(K::W){s.double=false}
@@ -233,10 +239,21 @@ fn render(mut state:NonSendMut<Client>){
  if is_key_pressed(K::Escape){s.home();return}
  s.ui.fade();
  if before==Panel::Help{
- let u=&s.ui;u.frame(360.,39.,560.,638.,NIGHT,GOLD);u.label("Controls",640.,83.,46.,GOLD);
+ let u=&s.ui;
+ u.frame(315.,18.,650.,684.,NIGHT,GOLD);u.label("Controls",640.,58.,42.,GOLD);
+ s.settings.slider(u,360.,92.,560.,&mut s.dragging,s.smoke);
+ u.text("Knockback",360.,205.,21.,CREAM,false);
+ if u.button("Low lift",560.,184.,166.,40.,s.settings.launch==Launch::Low) {
+     s.settings.launch=Launch::Low;if !s.smoke{s.settings.save()}
+ }
+ if u.button("Classic 1.8",738.,184.,182.,40.,s.settings.launch==Launch::Classic) {
+     s.settings.launch=Launch::Classic;if !s.smoke{s.settings.save()}
+ }
+ u.text("Applies to practice and games you host. Online, the host decides.",360.,245.,16.,0xb8dbff,false);
+ u.rect(360.,266.,560.,1.,0x40576c);
  let rows=[("Move and aim","WASD and mouse"),("Mouse sensitivity","- / +"),("Sprint / sneak","Ctrl or double W / Shift"),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","3 then right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players","F / P"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
- for (i,(a,b)) in rows.iter().enumerate(){let y=129.+i as f32*31.5;u.text(a,400.,y,18.,CREAM,false);u.text(b,628.,y,18.,0xb8dbff,false)}
- if u.button("Back",530.,600.,220.,49.,true){s.home()}
+ for (i,(a,b)) in rows.iter().enumerate(){let y=288.+i as f32*23.5;u.text(a,366.,y,17.,CREAM,false);u.text(b,638.,y,17.,0xb8dbff,false)}
+ if u.button("Back",530.,640.,220.,44.,true){s.home()}
  }else if before==Panel::Wait{s.ui.label("Joining server...",640.,340.,50.,GOLD);s.ui.label("Esc to cancel",640.,401.,25.,CREAM)}
  else{
  let join=before==Panel::Connect;s.text_entry(if join{65}else{14});
@@ -325,12 +342,13 @@ fn render(mut state:NonSendMut<Client>){
  u.frame(45.,566.,822.,42.,BLUE,0x7588a1);u.text(&format!("{}_",s.buf),56.,586.,15.,GOLD,false);
  if !s.just_chat&&is_key_pressed(K::Enter){if !s.buf.trim().is_empty(){s.cmd(Cmd::Talk(s.buf.clone()))}s.panel=Panel::None}
  }else if s.panel==Panel::Pause{
- u.fade();u.frame(410.,130.,460.,456.,NIGHT,GOLD);u.label("Game menu",640.,178.,48.,GOLD);
- u.label("F5 or V   Camera     /     - or +   Sensitivity",640.,226.,17.,CREAM);
- if u.button("Resume",446.,266.,388.,50.,true){s.panel=Panel::None}
- else if u.button("Toggle fullscreen",446.,332.,388.,49.,false){s.fullscreen()}
- else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,398.,388.,49.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
- else if u.button(if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,466.,388.,48.,false){s.home()}
+ u.fade();u.frame(410.,78.,460.,564.,NIGHT,GOLD);u.label("Game menu",640.,125.,44.,GOLD);
+ s.settings.slider(u,446.,173.,388.,&mut s.dragging,s.smoke);
+ u.label(if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,282.,18.,CREAM);
+ if u.button("Resume",446.,318.,388.,50.,true){s.panel=Panel::None}
+ else if u.button("Toggle fullscreen",446.,385.,388.,49.,false){s.fullscreen()}
+ else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,452.,388.,49.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
+ else if u.button(if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,519.,388.,48.,false){s.home()}
  }else if s.panel==Panel::Inventory{
  u.fade();u.frame(340.,215.,600.,285.,NIGHT,GOLD);u.label("Equipment",640.,268.,46.,GOLD);
  for i in 0..9{let x=375.+i as f32*59.;if u.button(&(i+1).to_string(),x,345.,53.,43.,false){s.controls.slot=i;s.panel=Panel::None}
@@ -359,10 +377,10 @@ impl Plugin for Embervale{
 fn main(){
  let args:Vec<_>=std::env::args().collect();
  if args.iter().any(|v|v=="--network-test"){net::check();return}
- if args.iter().any(|v|v=="--server"){let (_,keep)=net::host(net::PORT).expect("Port unavailable");let _keep=keep;loop{std::thread::park()}}
+ if args.iter().any(|v|v=="--server"){let (_,keep)=net::host(net::PORT,if args.iter().any(|v|v=="--classic-kb"){Launch::Classic}else{Launch::Low}).expect("Port unavailable");let _keep=keep;loop{std::thread::park()}}
  let smoke=args.iter().any(|v|v=="--smoke");
  macroquad::Window::from_config(Conf{window_title:"Embervale".into(),window_width:1280,window_height:720,sample_count:4,window_resizable:true,..Default::default()},async move{
- let mut app=App::new();let mut client=Client::new();client.smoke=smoke;
+ let mut app=App::new();let mut client=Client::new();client.smoke=smoke;if !smoke{client.settings=settings::Settings::load()}
  app.insert_non_send_resource(client).add_plugins(Embervale);
  let mut frame=0;
  loop{
@@ -422,7 +440,13 @@ fn main(){
  if frame==185{
      assert_eq!(s.actual.p[1].hp,88);
      assert_eq!(s.actual.p[0].combo,2);
-     get_screen_data().export_png("test-combo.png");break
+     get_screen_data().export_png("test-combo.png");s.panel=Panel::Pause;
+ }
+ if frame==188{
+     get_screen_data().export_png("test-pause.png");s.home();s.panel=Panel::Help;s.settings.percent=65.;
+ }
+ if frame==192{
+     get_screen_data().export_png("test-controls.png");break
  }
  s.smoke_frame=frame+1;
  frame+=1

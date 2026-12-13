@@ -7,6 +7,23 @@ const WALK:f32=4.317;
 const SPRINT:f32=5.612;
 const REACH:f32=3.0;
 const COMBAT_TICK:f32=1./20.;
+#[derive(Clone,Copy,Default,Debug,Serialize,Deserialize,PartialEq,Eq)]
+pub enum Launch {
+    #[default]
+    Low,
+    Classic,
+}
+impl Launch {
+    fn vertical(self, incoming:f32, grounded:bool, sprint:bool)->f32 {
+        match self {
+            // A single shallow hop, no sprint lift or upward relaunch during a combo.
+            Launch::Low if grounded => 0.26/COMBAT_TICK,
+            Launch::Low => incoming.min(0.26/COMBAT_TICK),
+            Launch::Classic => (incoming*0.5+0.4/COMBAT_TICK).min(0.4/COMBAT_TICK)
+                + if sprint {0.1/COMBAT_TICK}else{0.},
+        }
+    }
+}
 const ARROW_SPEED:f32=3./COMBAT_TICK;
 const DAMAGE_WINDOW:f32=0.5;
 const SWORD_DAMAGE:i32=6;
@@ -113,7 +130,7 @@ impl Hero{
      }
      true
  }
- fn hit(&mut self,dir:Vec3,dmg:i32,sprint:Option<Vec3>,critical:bool){
+ fn hit(&mut self,dir:Vec3,dmg:i32,sprint:Option<Vec3>,critical:bool,launch:Launch){
      // A larger follow-up during immunity only deals its excess, with no second launch.
      let fresh=self.flash<=0.;
      let delta=if fresh {dmg} else {dmg-self.last_damage};
@@ -129,10 +146,9 @@ impl Hero{
      self.impact_time=COMBAT_TICK;
      self.impact_ground=self.pos.y<=0.001;
      self.kb=self.kb*0.5+dir*(0.4/COMBAT_TICK);
-     self.vel.y=(self.vel.y*0.5+0.4/COMBAT_TICK).min(0.4/COMBAT_TICK);
+     self.vel.y=launch.vertical(self.vel.y,self.impact_ground,sprint.is_some());
      if let Some(aim)=sprint {
          self.kb+=aim*(0.5/COMBAT_TICK);
-         self.vel.y+=0.1/COMBAT_TICK;
      }
  }
 
@@ -140,7 +156,7 @@ impl Hero{
 #[derive(Serialize,Deserialize,Clone,Debug)]
 pub struct Bolt{pub pos:Vec3,pub v:Vec3,pub owner:u32,pub target:u32,pub dmg:i32}
 #[derive(Serialize,Deserialize,Clone,Default,Debug)]
-pub struct World{pub p:Vec<Hero>,pub arrows:Vec<Bolt>,pub chat:Vec<String>,pub time:f32}
+pub struct World{#[serde(default)] pub launch:Launch,pub p:Vec<Hero>,pub arrows:Vec<Bolt>,pub chat:Vec<String>,pub time:f32}
 #[derive(Serialize,Deserialize,Clone,Debug)]
 pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize),Rematch,Course,Checkpoint}
 fn arrow_contact(start:Vec3,end:Vec3,height:f32)->bool {
@@ -391,7 +407,7 @@ impl World{
      if let Some(j)=self.at(id){
          let p=&mut self.p[j];
          let fresh=p.flash<=0.;
-         p.hit(d,n,s,c);
+         p.hit(d,n,s,c,self.launch);
          if fresh && p.flash>0. {confirmed.push((id,p.enemy));}
      }
  }
@@ -472,8 +488,8 @@ mod tests {
     fn blocking_and_damage_window() {
         let mut p = Hero::new(2, "Scout".into(), 1);
         p.blocking = true;
-        p.hit(Vec3::X, 18, None, false);
-        p.hit(Vec3::X, 18, None, false);
+        p.hit(Vec3::X, 18, None, false,Launch::Classic);
+        p.hit(Vec3::X, 18, None, false,Launch::Classic);
         assert_eq!(p.hp, 91);
     }
 
@@ -632,15 +648,15 @@ mod tests {
     #[test]
     fn damage_window_accepts_only_excess_then_expires() {
         let mut w=close_duel();
-        w.p[0].hit(Vec3::X,18,None,false);
+        w.p[0].hit(Vec3::X,18,None,false,Launch::Classic);
         let kb=w.p[0].kb;
-        w.p[0].hit(Vec3::X,27,Some(Vec3::X),true);
+        w.p[0].hit(Vec3::X,27,Some(Vec3::X),true,Launch::Classic);
         assert_eq!((w.p[0].hp,w.p[0].kb),(73,kb));
         for _ in 0..59 {w.update(STEP)}
-        w.p[0].hit(Vec3::X,18,None,false);
+        w.p[0].hit(Vec3::X,18,None,false,Launch::Classic);
         assert_eq!(w.p[0].hp,73);
         w.update(STEP);
-        w.p[0].hit(Vec3::X,18,None,false);
+        w.p[0].hit(Vec3::X,18,None,false,Launch::Classic);
         assert_eq!(w.p[0].hp,55);
     }
 
@@ -711,9 +727,9 @@ mod tests {
     #[test]
     fn recovery_needs_four_quiet_seconds_and_caps_at_full() {
         let mut w=close_duel();
-        w.p[0].hit(Vec3::ZERO,6,None,false);
+        w.p[0].hit(Vec3::ZERO,6,None,false,Launch::Classic);
         for _ in 0..360 {w.update(STEP)}
-        w.p[0].hit(Vec3::ZERO,6,None,false);
+        w.p[0].hit(Vec3::ZERO,6,None,false,Launch::Classic);
         for _ in 0..479 {w.update(STEP)}
         assert_eq!(w.p[0].hp,88);
         w.update(STEP);
@@ -777,7 +793,7 @@ mod tests {
         for sprint in [false,true] {
             let mut p=Hero::new(1,"Runner".into(),0);
             p.pos=Vec3::ZERO;
-            p.hit(Vec3::X,6,sprint.then_some(Vec3::Z),false);
+            p.hit(Vec3::X,6,sprint.then_some(Vec3::Z),false,Launch::Classic);
             for _ in 0..6{p.walk(STEP)}
             let displacement=if sprint{vec3(0.4,0.5,0.5)}else{vec3(0.4,0.4,0.)};
             assert!(p.pos.distance(displacement)<0.0001);
@@ -830,7 +846,42 @@ mod tests {
         w.p[1].input.jump=true;
         w.p[1].input.attack=true;
         w.update(STEP);
-        assert_eq!(w.p[1].vel.y,8.);
+        assert!((w.p[1].vel.y-5.2).abs()<0.001);
         assert_eq!((w.p[0].combo,w.p[1].combo),(0,1));
+    }
+
+    #[test]
+    fn measure_launch_profiles() {
+        for mode in [Launch::Low,Launch::Classic] {
+            for sprint in [false,true] {
+                let mut p=Hero::new(1,"test".into(),0);
+                p.pos=Vec3::ZERO;
+                p.hit(Vec3::X,6,sprint.then_some(Vec3::X),false,mode);
+                let mut peak=0f32;
+                let mut ticks=0;
+                for _ in 0..120 {
+                    p.walk(STEP);
+                    peak=peak.max(p.pos.y);
+                    ticks+=1;
+                    if p.pos.y==0. {break}
+                }
+                println!("{mode:?} sprint={sprint}: height {peak:.3}, airtime {:.3}, horizontal {:.3}",ticks as f32*STEP,p.pos.x);
+                assert!(p.pos.x>1.);
+                assert_eq!(p.pos.y,0.);
+                if mode==Launch::Low {
+                    assert!(peak<0.60 && ticks<=48);
+                } else {assert!(peak>1.)}
+            }
+        }
+    }
+
+    #[test]
+    fn low_lift_does_not_relaunch_falling_players() {
+        let mut p=Hero::new(1,"test".into(),0);
+        p.pos.y=0.83;
+        p.vel.y=-2.5;
+        p.hit(Vec3::X,6,Some(Vec3::X),false,Launch::Low);
+        p.walk(STEP);
+        assert!(p.pos.y<0.83 && p.kb.x>10.);
     }
 }
