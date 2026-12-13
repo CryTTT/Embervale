@@ -1,4 +1,5 @@
 mod sky;
+mod toon;
 mod characters;
 use macroquad::prelude::*;
 use crate::game::*;
@@ -153,6 +154,7 @@ pub struct Graphics{
  active_batches:usize,
  static_world:Vec<StaticBatch>,
  sky:sky::Sky,
+ toon:toon::Toon,
  floor:Mesh,
  anims:HashMap<u32,AnimState>,
  last_time:f32,
@@ -160,6 +162,10 @@ pub struct Graphics{
  bench_on:bool,
  bench_ring:[f32;60],
  bench_len:usize,
+}
+#[inline]
+fn vtx(position:Vec3,uv:Vec2,c:Color,n:Vec3,rim:f32)->Vertex{
+ Vertex{position,uv,color:c.into(),normal:vec4(n.x,n.y,n.z,rim)}
 }
 fn blank()->Mesh{Mesh{vertices:Vec::with_capacity(2048),indices:Vec::with_capacity(4960),texture:None}}
 fn quad(m:&mut Mesh,p:[Vec3;4],uv:[Vec2;4],c:Color){
@@ -172,6 +178,7 @@ impl Graphics{
  macro_rules! part{($n:literal)=>{parse(include_str!(concat!("../models/",$n,".obj")))}}
  let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny"),part!("foliage"),part!("baluster"),part!("arch"),part!("ivy")];
  let sky=sky::Sky::new();
+ let toon=toon::Toon::new();
  let mut floor=blank();floor.texture=Some(ground);
  // Bake the cool cast shadows from the walls and spires into the courtyard mesh.
  const GRID:u16=28;
@@ -197,7 +204,7 @@ impl Graphics{
      }
  }
  let bench_on=std::env::var_os("EMBER_BENCH").is_some();
- let mut s=Self{parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
+ let mut s=Self{parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,toon,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
  s.terrain();s.flush_static();s.building=false;s.begin_batches();s
  }
  fn begin_batches(&mut self){
@@ -273,11 +280,12 @@ impl Graphics{
   let m=&mut self.batches[bi];
   let model=&self.parts[kind];
   let offset=m.vertices.len() as u16;
+  let rim=if haze_on{0.14}else{0.28};
   for (pos,n) in &model.points{
    let normal=(r*(*n*inv_size)).normalize_or_zero();
    let wpos=at+r*(*pos*size);
    let c=Self::lit_color(wpos,normal,tint,tone,haze_on);
-   m.vertices.push(Vertex::new2(wpos,Vec2::ZERO,c))
+   m.vertices.push(vtx(wpos,Vec2::ZERO,c,normal,rim))
   }
   m.indices.extend(model.faces.iter().map(|i|i+offset))
  }
@@ -330,6 +338,22 @@ impl Graphics{
    m.indices.extend_from_slice(&tri);
   }
  }
+ fn grass_tuft(&mut self,pos:Vec3,ang:f32,h:f32){
+  let bi=self.ensure_batch(6,6);
+  let m=&mut self.batches[bi];
+  let off=m.vertices.len() as u16;
+  let base_c=Self::lit_color(pos,Y,color(0x2f7d3a),0x2f7d3a,true);
+  let tip_c=Self::lit_color(pos+Y*h,Y,color(0xa2d64b),0xa2d64b,true);
+  let d0=vec3(ang.cos(),0.,ang.sin())*0.14;
+  let d1=vec3(-ang.sin(),0.,ang.cos())*0.14;
+  m.vertices.push(vtx(pos-d0,vec2(-1.,0.),base_c,Y,0.1));
+  m.vertices.push(vtx(pos+d0,vec2(-1.,0.),base_c,Y,0.1));
+  m.vertices.push(vtx(pos+Y*h+d0*0.2,vec2(-1.,1.),tip_c,Y,0.28));
+  m.vertices.push(vtx(pos-d1,vec2(-1.,0.),base_c,Y,0.1));
+  m.vertices.push(vtx(pos+d1,vec2(-1.,0.),base_c,Y,0.1));
+  m.vertices.push(vtx(pos+Y*h*0.88+d1*0.25,vec2(-1.,0.9),tip_c,Y,0.28));
+  m.indices.extend_from_slice(&[off,off+1,off+2,off+3,off+4,off+5]);
+ }
  fn rod(&mut self,a:Vec3,b:Vec3,r:f32,c:u32){
  let d=b-a;if d.length()<0.0001{return}
  self.add(CAP,(a+b)*0.5,vec3(r,d.length(),r),Quat::from_rotation_arc(Y,d.normalize()),c)
@@ -351,7 +375,7 @@ impl Graphics{
     let n=(base_n+right*nx).normalize_or_zero();
     let vpos=pos+rot*vec3(sx,0.,dz);
     let c=Self::lit_color(vpos,n,tint,tone,false);
-    m.vertices.push(Vertex::new2(vpos,Vec2::ZERO,c));
+    m.vertices.push(vtx(vpos,Vec2::ZERO,c,n,0.24));
    }
   }
   for i in 0..4u16{
@@ -583,6 +607,17 @@ impl Graphics{
     let s=1.65+(i as f32*1.3).sin().abs()*0.95;
     self.add(TREE,p,vec3(s,s*3.0,s),I,[0x24705a,0x1f624e,0x2b7556][i%3]);
    }
+   // Wind-swept meadow grass tufts across the emerald valley hills (GPU-animated in toon.rs)
+   let ang_start=q as f32*PI*0.5+0.12;
+   let ang_end=(q+1) as f32*PI*0.5-0.12;
+   for g in 0..56{
+    let u=g as f32/55.;
+    let ang=ang_start+(ang_end-ang_start)*u+((g as f32*3.7).sin()*0.02);
+    let r_g=17.8+((g as f32*2.9).cos()*0.5+0.5)*7.2;
+    let gp=vec3(ang.sin()*r_g,hill_h(r_g,ang)-0.04,-ang.cos()*r_g);
+    let gh=0.45+((g as f32*5.1).sin()*0.5+0.5)*0.45;
+    self.grass_tuft(gp,ang+g as f32*1.1,gh);
+   }
    self.flush_static();
   }
  }
@@ -713,7 +748,9 @@ impl Graphics{
  cam.target=if view==1{eye+f*if me.weapon()==2{9.}else{3.}}else{eye-Y*0.38};
  }
  self.sky.draw(&cam,time);
- set_camera(&cam);draw_mesh(&self.floor);
+ set_camera(&cam);
+ self.toon.begin(cam.position,time,true);
+ draw_mesh(&self.floor);
  let cam_dir=(cam.target-cam.position).normalize_or_zero();
  let aspect=screen_width()/screen_height().max(1.);
  let half_diag=((cam.fovy*0.5).tan()*(1.+aspect*aspect).sqrt()).atan()+0.12;
@@ -871,6 +908,7 @@ impl Graphics{
  if item==3{self.line_to_float(anchor+r*vec3(0.,0.54,-0.0594),me);}
  }
  for m in &self.batches[..self.active_batches]{draw_mesh(m)}
+ self.toon.end();
  if self.bench_on{
   self.bench_ring[self.bench_len%60]=get_frame_time();
   self.bench_len+=1;
