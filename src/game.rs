@@ -6,6 +6,8 @@ const MAX_HEROES:usize=32;
 const WALK:f32=4.317;
 const SPRINT:f32=5.612;
 const REACH:f32=3.0;
+const COMBAT_TICK:f32=1./20.;
+const ARROW_SPEED:f32=3./COMBAT_TICK;
 const DAMAGE_WINDOW:f32=0.5;
 const SWORD_DAMAGE:i32=6;
 const BOW_DAMAGE:f32=10.;
@@ -29,12 +31,17 @@ pub struct Hero{
  #[serde(default)] pub respawns:u32,
  #[serde(default)] pub float:Option<(Vec3,Vec3)>,
  #[serde(skip)] cast:bool,
- #[serde(skip)] rod_delay:f32
+ #[serde(skip)] rod_delay:f32,
+ #[serde(skip)] strike:Option<Input>,
+ #[serde(default)] pub impact_time:f32,
+ #[serde(default)] pub impact_ground:bool,
+ #[serde(default)] pub combo:u16,
+ #[serde(default)] pub combo_time:f32
 }
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,jump_pending:false,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.}
+ Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,jump_pending:false,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low)}
@@ -52,9 +59,30 @@ impl Hero{
  self.vel.x+=(want.x-self.vel.x)*b;self.vel.z+=(want.z-self.vel.z)*b;
  let jump=std::mem::take(&mut self.jump_pending)||c.jump;
  if grounded&&jump{self.vel.y=8.65;if self.running{self.kb+=forward(c.yaw)*3.6}}
- let before=self.pos; self.vel.y-=29.*dt;self.pos+=(self.vel+self.kb)*dt;self.kb*=(-dt*(if grounded && self.vel.y<=0.{12.1}else{2.55})).exp();
+ let before=self.pos;
+ if self.impact_time>0. {
+     // Advance the launch at 20 Hz while the six substeps per tick keep rendering
+     // and collision continuous. Only the first grounded interval uses floor drag.
+     let mut left=dt;
+     while left>1e-7 {
+         let part=left.min(self.impact_time);
+         self.pos+=(self.vel+self.kb)*part;
+         self.impact_time-=part;
+         left-=part;
+         if self.impact_time<1e-6 {
+             self.vel.y=(self.vel.y-1.6)*0.98;
+             self.kb*=if self.impact_ground{0.546}else{0.91};
+             self.impact_ground=false;
+             self.impact_time=COMBAT_TICK;
+         }
+     }
+ }else{
+     self.vel.y-=29.*dt;
+     self.pos+=(self.vel+self.kb)*dt;
+     self.kb*=(-dt*(if grounded && self.vel.y<=0.{12.1}else{2.55})).exp();
+ }
  if let Some(i)=self.course{self.land_on_course(before,i)}else{
- if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.}
+ if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.;self.impact_time=0.;self.impact_ground=false;}
  self.pos.x=self.pos.x.clamp(-9.7,9.7);self.pos.z=self.pos.z.clamp(-9.7,9.7);
  if self.pos.x==before.x {self.vel.x=0.;self.kb.x=0.} if self.pos.z==before.z {self.vel.z=0.;self.kb.z=0.}
  }
@@ -62,9 +90,13 @@ impl Hero{
  }
  // Intersect the actual eye ray with the player's selection box. Looking
  // over a head or past a shoulder must miss even at point blank range.
+ #[cfg(test)]
  fn reaches(&self, target:&Hero)->bool {
+     self.in_reach(target,self.yaw,self.pitch)
+ }
+ fn in_reach(&self,target:&Hero,yaw:f32,pitch:f32)->bool {
      let origin=self.eye()-target.pos;
-     let ray=look(self.yaw,self.pitch);
+     let ray=look(yaw,pitch);
      let min=vec3(-0.4,-0.1,-0.4);
      let max=vec3(0.4,1.9-target.low,0.4);
      let (mut near,mut far)=(0.0_f32,REACH);
@@ -81,7 +113,7 @@ impl Hero{
      }
      true
  }
- pub fn hit(&mut self,dir:Vec3,dmg:i32,strong:bool,critical:bool){
+ fn hit(&mut self,dir:Vec3,dmg:i32,sprint:Option<Vec3>,critical:bool){
      // A larger follow-up during immunity only deals its excess, with no second launch.
      let fresh=self.flash<=0.;
      let delta=if fresh {dmg} else {dmg-self.last_damage};
@@ -94,8 +126,14 @@ impl Hero{
      self.flash=DAMAGE_WINDOW;
      self.vel.x*=0.5;
      self.vel.z*=0.5;
-     self.kb=self.kb*0.5+dir*if strong{12.5}else{6.4};
-     self.vel.y=(self.vel.y*0.5+5.3).min(5.3)+if strong{0.9}else{0.};
+     self.impact_time=COMBAT_TICK;
+     self.impact_ground=self.pos.y<=0.001;
+     self.kb=self.kb*0.5+dir*(0.4/COMBAT_TICK);
+     self.vel.y=(self.vel.y*0.5+0.4/COMBAT_TICK).min(0.4/COMBAT_TICK);
+     if let Some(aim)=sprint {
+         self.kb+=aim*(0.5/COMBAT_TICK);
+         self.vel.y+=0.1/COMBAT_TICK;
+     }
  }
 
 }
@@ -105,6 +143,21 @@ pub struct Bolt{pub pos:Vec3,pub v:Vec3,pub owner:u32,pub target:u32,pub dmg:i32
 pub struct World{pub p:Vec<Hero>,pub arrows:Vec<Bolt>,pub chat:Vec<String>,pub time:f32}
 #[derive(Serialize,Deserialize,Clone,Debug)]
 pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize),Rematch,Course,Checkpoint}
+fn arrow_contact(start:Vec3,end:Vec3,height:f32)->bool {
+    let d=end-start;
+    let (mut lo,mut hi)=(0.0_f32,1.0_f32);
+    if d.y.abs()<1e-6 {
+        if !(0.0..=height).contains(&start.y){return false}
+    }else{
+        let a=-start.y/d.y;
+        let b=(height-start.y)/d.y;
+        lo=lo.max(a.min(b));
+        hi=hi.min(a.max(b));
+        if lo>hi{return false}
+    }
+    let t=(-start.xz().dot(d.xz())/d.xz().length_squared().max(1e-10)).clamp(lo,hi);
+    (start+d*t).xz().length_squared()<=0.46*0.46
+}
 impl World{
  pub fn get(&self,id:u32)->Option<&Hero>{self.p.iter().find(|p|p.id==id)}
  pub fn at(&self,id:u32)->Option<usize>{self.p.iter().position(|p|p.id==id)}
@@ -141,6 +194,9 @@ impl World{
  }
  p.cast|=c.hold && !p.input.hold && p.gear[c.slot]==3;
  p.jump_pending|=c.jump;
+ // Keep the first click's view and hotbar selection even if another packet
+ // arrives before this fixed step. Never use client coordinates for reach.
+ if target!=0 && c.attack && p.strike.is_none(){p.strike=Some(c)}
  c.attack|=p.input.attack;c.drop|=p.input.drop;p.input=c;
  }
  Cmd::Talk(s)=>{
@@ -206,6 +262,8 @@ impl World{
  let Some(q)=other else{continue};
  if p.waiting {continue}
  p.elapsed+=dt;
+ p.combo_time=(p.combo_time-dt).max(0.);
+ if p.combo_time==0. {p.combo=0;}
  if p.hp>0 && p.hp<100 {
      p.recovery-=dt;
      if p.recovery<=0.0001 {
@@ -223,7 +281,7 @@ impl World{
  let regroup=cycle>=1.55 && dist<4.0;
  let strike=cycle<1.55 && cycle%0.68<dt;
  let target=off.x.atan2(-off.z)+(t*3.7).sin()*0.022;let delta=target-p.yaw;p.yaw+=delta.sin().atan2(delta.cos())*(dt*9.).min(1.);
- p.input=Input{sprint:!bow&&dist>3.4,yaw:p.yaw,pitch:((off.y-0.45)/dist.max(1.)).atan()+if bow{dist*0.009}else{0.},
+ p.input=Input{sprint:!bow&&dist>3.4,yaw:p.yaw,pitch:((off.y-0.45)/dist.max(1.)).atan()+if bow{dist*0.0028}else{0.},
  x:(t*2.).sin()*if bow{0.64}else if regroup{0.45}else{0.19},
  z:if bow{if dist<5.{-0.54}else if dist>12.{0.62}else{0.}}else if regroup{if dist<2.5{-0.34}else{0.}}else if dist>2.25{0.82}else{0.},
  attack:!bow&&dist<3.25&&strike,hold:if bow{t%2.6<1.25}else{regroup && cycle<2.05},slot:if bow&&p.mode==0{1}else{0},..Default::default()};
@@ -255,20 +313,21 @@ impl World{
          None
      }else{Some((pos,velocity))};
  }
- let can_swing=!(p.blocking && c.hold && p.weapon()==1);
+ let click=p.strike.take().unwrap_or(c);
+ let can_swing=!(p.blocking && click.hold && p.gear[click.slot]==1);
  p.blocking=p.weapon()==1&&c.hold;
  if p.weapon()!=2{p.charge=0.}
  if p.weapon()==2&&c.hold{p.charge=(p.charge+dt).min(1.)}
  else if p.charge>0.{
- let power=p.charge*(p.charge+2.)/3.;if power>0.1{
- let aim=look(c.yaw,c.pitch);self.arrows.push(Bolt{pos:p.eye()+aim*0.37,v:aim*power*29.,owner:p.id,target:enemy,dmg:(BOW_DAMAGE*power).ceil() as i32});}
+ let power=p.charge*(p.charge+2.)/3.;if power>=0.1{
+ let aim=look(c.yaw,c.pitch);self.arrows.push(Bolt{pos:p.eye()+aim*0.37,v:aim*power*ARROW_SPEED,owner:p.id,target:enemy,dmg:(BOW_DAMAGE*power).ceil() as i32});}
  p.charge=0.
  }
  p.walk(dt);
  if c.attack && can_swing && p.charge==0. {
      // Repeated clicks still test for hits while the hand completes its arc.
      if p.attack<=0.11 {p.attack=0.22}
-     swings.push(i)
+     swings.push((i,click))
  }
  }
 
@@ -287,29 +346,34 @@ impl World{
          pos.z=(pos.z+delta.z).clamp(-9.7,9.7);
      }
  }
- for i in swings {
+ for (i,click) in swings {
      let p=&self.p[i];
      let Some(q)=self.get(p.enemy) else {continue};
-     if !p.reaches(q) {continue}
+     if !p.in_reach(q,click.yaw,click.pitch) {continue}
      let delta=q.pos-p.pos;
      let dir=vec3(delta.x,0.,delta.z).normalize_or_zero();
      let crit=p.vel.y<0. && p.pos.y>0.;
-     let dmg=if p.weapon()==1{SWORD_DAMAGE}else{2};
+     let dmg=if p.gear[click.slot]==1{SWORD_DAMAGE}else{2};
      let damage=if crit{dmg*3/2}else{dmg};
      if q.flash>0. && damage<=q.last_damage {continue}
-     hits.push((q.id,dir,damage,p.running,crit));
+     hits.push((q.id,dir,damage,p.running.then(||forward(click.yaw)),crit));
      if p.running {
          let p=&mut self.p[i];
-         p.running=false;p.spent=true;p.vel.x*=0.62;p.vel.z*=0.62;
+         p.running=false;p.spent=true;p.vel.x*=0.6;p.vel.z*=0.6;
      }
  }
  let ps=&self.p;
  self.arrows.retain_mut(|b|{
- b.pos+=b.v*dt;b.v.y-=14.*dt;
- if let Some(p)=ps.iter().find(|p|p.id==b.target&&p.result==0){
- let o=b.pos-p.pos;
- if o.xz().length()<0.46&&o.y>=0.&&o.y<=1.87-p.low{
- hits.push((p.id,b.v.xz().normalize_or_zero().extend(0.).xzy(),b.dmg,false,false));return false}
+ let old=b.pos;
+ b.pos+=b.v*dt;
+ b.v*=0.99f32.powf(dt/COMBAT_TICK);
+ b.v.y-=0.05*dt/(COMBAT_TICK*COMBAT_TICK);
+ if let Some((j,p))=ps.iter().enumerate().find(|(_,p)|p.id==b.target&&p.result==0){
+ // Test the entire travelled segment in target-relative space. A fast
+ // projectile can cross a moving player's shoulder between fixed steps.
+
+ if arrow_contact(old-starts[j],b.pos-p.pos,1.87-p.low){
+ hits.push((p.id,b.v.xz().normalize_or_zero().extend(0.).xzy(),b.dmg,None,false));return false}
  }else{return false}
  b.pos.y>0.&&b.pos.y<40.&&b.pos.x.abs()<11.&&b.pos.z.abs()<11.
  });
@@ -322,7 +386,27 @@ impl World{
          }
      }
  }
- for (id,d,n,s,c) in hits{if let Some(j)=self.at(id){self.p[j].hit(d,n,s,c)}}
+ let mut confirmed=Vec::new();
+ for (id,d,n,s,c) in hits{
+     if let Some(j)=self.at(id){
+         let p=&mut self.p[j];
+         let fresh=p.flash<=0.;
+         p.hit(d,n,s,c);
+         if fresh && p.flash>0. {confirmed.push((id,p.enemy));}
+     }
+ }
+ // Trades end both streaks independent of iteration order.
+ for &(victim,_) in &confirmed {
+     if let Some(j)=self.at(victim){self.p[j].combo=0;self.p[j].combo_time=0.;}
+ }
+ for &(_,owner) in &confirmed {
+     if confirmed.iter().any(|&(victim,_)|victim==owner){continue}
+     if let Some(j)=self.at(owner){
+         let p=&mut self.p[j];
+         p.combo=p.combo.saturating_add(1);
+         p.combo_time=2.0;
+     }
+ }
  for i in 0..self.p.len(){
  let a=&self.p[i];if a.enemy==0||a.result!=0{continue}
  if let Some(j)=self.at(a.enemy){let b=&self.p[j];if a.hp==0||b.hp==0{
@@ -388,8 +472,8 @@ mod tests {
     fn blocking_and_damage_window() {
         let mut p = Hero::new(2, "Scout".into(), 1);
         p.blocking = true;
-        p.hit(Vec3::X, 18, false, false);
-        p.hit(Vec3::X, 18, false, false);
+        p.hit(Vec3::X, 18, None, false);
+        p.hit(Vec3::X, 18, None, false);
         assert_eq!(p.hp, 91);
     }
 
@@ -397,9 +481,9 @@ mod tests {
     fn charged_shot_reaches_opponent() {
         let mut w = lobby();
         w.pair(1, 2, 1);
-        w.act(1, Cmd::Controls(Input { hold: true, pitch: 0.075, ..Default::default() }));
+        w.act(1, Cmd::Controls(Input { hold: true, pitch: 0.015, ..Default::default() }));
         for _ in 0..500 { w.update(STEP); }
-        w.act(1, Cmd::Controls(Input { pitch: 0.075, ..Default::default() }));
+        w.act(1, Cmd::Controls(Input { pitch: 0.015, ..Default::default() }));
         for _ in 0..90 { w.update(STEP); }
         assert!(w.get(2).unwrap().hp < 100);
     }
@@ -548,15 +632,15 @@ mod tests {
     #[test]
     fn damage_window_accepts_only_excess_then_expires() {
         let mut w=close_duel();
-        w.p[0].hit(Vec3::X,18,false,false);
+        w.p[0].hit(Vec3::X,18,None,false);
         let kb=w.p[0].kb;
-        w.p[0].hit(Vec3::X,27,true,true);
+        w.p[0].hit(Vec3::X,27,Some(Vec3::X),true);
         assert_eq!((w.p[0].hp,w.p[0].kb),(73,kb));
         for _ in 0..59 {w.update(STEP)}
-        w.p[0].hit(Vec3::X,18,false,false);
+        w.p[0].hit(Vec3::X,18,None,false);
         assert_eq!(w.p[0].hp,73);
         w.update(STEP);
-        w.p[0].hit(Vec3::X,18,false,false);
+        w.p[0].hit(Vec3::X,18,None,false);
         assert_eq!(w.p[0].hp,55);
     }
 
@@ -627,9 +711,9 @@ mod tests {
     #[test]
     fn recovery_needs_four_quiet_seconds_and_caps_at_full() {
         let mut w=close_duel();
-        w.p[0].hit(Vec3::ZERO,6,false,false);
+        w.p[0].hit(Vec3::ZERO,6,None,false);
         for _ in 0..360 {w.update(STEP)}
-        w.p[0].hit(Vec3::ZERO,6,false,false);
+        w.p[0].hit(Vec3::ZERO,6,None,false);
         for _ in 0..479 {w.update(STEP)}
         assert_eq!(w.p[0].hp,88);
         w.update(STEP);
@@ -671,5 +755,69 @@ mod tests {
         assert!(w.p[0].float.is_none());
         assert_eq!(w.p[1].kb,Vec3::ZERO);
         assert_eq!(w.p[1].hp,100);
+    }
+
+    #[test]
+    fn late_look_or_slot_change_cannot_rewrite_an_attack() {
+        let mut w=close_duel();
+        w.act(1,Cmd::Controls(Input{attack:true,..Default::default()}));
+        w.act(1,Cmd::Controls(Input{yaw:2.,slot:8,..Default::default()}));
+        w.update(STEP);
+        assert_eq!(w.p[1].hp,94);
+        assert_eq!(w.p[0].slot,8);
+        let mut w=close_duel();
+        w.act(1,Cmd::Controls(Input{yaw:2.,attack:true,..Default::default()}));
+        w.act(1,Cmd::Controls(Input::default()));
+        w.update(STEP);
+        assert_eq!(w.p[1].hp,100);
+    }
+
+    #[test]
+    fn grounded_launch_samples_and_sprint_vector() {
+        for sprint in [false,true] {
+            let mut p=Hero::new(1,"Runner".into(),0);
+            p.pos=Vec3::ZERO;
+            p.hit(Vec3::X,6,sprint.then_some(Vec3::Z),false);
+            for _ in 0..6{p.walk(STEP)}
+            let displacement=if sprint{vec3(0.4,0.5,0.5)}else{vec3(0.4,0.4,0.)};
+            assert!(p.pos.distance(displacement)<0.0001);
+            for _ in 0..6{p.walk(STEP)}
+            assert!((p.pos.x-0.4*1.546).abs()<0.0001);
+            for _ in 0..108{p.walk(STEP)}
+            assert_eq!(p.pos.y,0.);
+            assert_eq!(p.impact_time,0.);
+        }
+    }
+
+    #[test]
+    fn full_draw_travel_and_grazing_contacts() {
+        let mut w=lobby();
+        w.pair(1,2,1);
+        w.act(1,Cmd::Controls(Input{hold:true,..Default::default()}));
+        for _ in 0..120{w.update(STEP)}
+        w.act(1,Cmd::Controls(Input::default()));
+        for _ in 0..6{w.update(STEP)}
+        let arrow=&w.arrows[0];
+        assert!((arrow.pos.z-(6.3-0.37-3.)).abs()<0.02);
+        assert!((arrow.v.z+59.4).abs()<0.01);
+        assert!(arrow_contact(vec3(-0.25,1.,0.45),vec3(0.25,1.,0.45),1.87));
+        assert!(!arrow_contact(vec3(-0.25,1.9,0.45),vec3(0.25,1.9,0.45),1.87));
+    }
+
+    #[test]
+    fn combo_needs_confirmed_hits_and_expires() {
+        let mut w=close_duel();
+        for hit in 1..=2 {
+            w.p[0].input.attack=true;
+            w.update(STEP);
+            assert_eq!(w.p[0].combo,hit);
+            w.p[0].input.attack=true;
+            w.update(STEP);
+            assert_eq!(w.p[0].combo,hit);
+            for _ in 0..75{w.update(STEP)}
+            w.p[1].pos=vec3(0.,0.,-2.6);
+        }
+        for _ in 0..240{w.update(STEP)}
+        assert_eq!(w.p[0].combo,0);
     }
 }
