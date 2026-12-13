@@ -1,6 +1,12 @@
 mod sky;
+mod keep;
 mod toon;
+#[cfg(not(skinned))]
 mod characters;
+#[cfg(not(skinned))]
+mod motion;
+#[cfg(skinned)]
+#[path="graphics/rig.rs"]
 mod motion;
 use macroquad::prelude::*;
 use crate::game::*;
@@ -30,25 +36,21 @@ fn parse(data:&str)->Shape{
 }
 const BALL:usize=0;
 const CAP:usize=1;
+#[cfg(not(skinned))]
 const RING:usize=2;
-const TOWER:usize=3;
-const ROOF:usize=4;
+#[cfg(not(skinned))]
 const HAT:usize=5;
-const TREE:usize=6;
 const BLADE:usize=7;
 const COLUMN:usize=8;
 const GEM:usize=9;
+#[cfg(not(skinned))]
 const PAULDRON:usize=10;
+#[cfg(not(skinned))]
 const EAR:usize=11;
+#[cfg(not(skinned))]
 const QUIVER:usize=12;
-const ROCK:usize=13;
-const LANTERN:usize=14;
 const ORB_LOD:usize=15;
 const ORB_TINY:usize=16;
-const FOLIAGE:usize=17;
-const BALUSTER:usize=18;
-const ARCH:usize=19;
-const IVY:usize=20;
 const GOLD:u32=0xffbf38;const SILVER:u32=0xc5ddfc;const INK:u32=0x201a37;const TAN:u32=0x975536;const SNOW:u32=0xfff1c7;
 const I:Quat=Quat::IDENTITY;
 const Y:Vec3=Vec3::Y;
@@ -57,16 +59,6 @@ const MAX_BATCH_INDICES:usize=4960;
 // Pre-normalized directional sun & specular half-vector
 const SUN_DIR:Vec3=Vec3::new(-0.46976,0.81959,-0.32983);
 const SPEC_DIR:Vec3=Vec3::new(-0.62344,0.74411,0.24133);
-const TOWERS:[ (f32,f32,f32,f32,u32); 8 ]=[
-   (-6.2,13.6,1.55,6.4,0x236bcb),
-   ( 6.2,13.6,1.32,4.8,0x2b75d4),
-   (-6.2,-13.6,1.38,5.1,0x236bcb),
-   ( 6.2,-13.6,1.60,6.8,0x1f5eb5),
-   (13.6,-6.2,1.45,5.6,0x236bcb),
-   (13.6, 6.2,1.28,4.6,0x2b75d4),
-   (-13.6,-6.2,1.34,5.0,0x236bcb),
-   (-13.6, 6.2,1.52,6.1,0x1f5eb5),
-  ];
 const SHADOW_RING:[(f32,f32);12]=[
  (1.0,0.0),(0.8660254,0.5),(0.5,0.8660254),(0.0,1.0),
  (-0.5,0.8660254),(-0.8660254,0.5),(-1.0,0.0),(-0.8660254,-0.5),
@@ -150,6 +142,8 @@ impl AnimState{
 }
 struct StaticBatch{mesh:Mesh,center:Vec3,radius:f32}
 pub struct Graphics{
+ #[cfg(skinned)]
+ actors:motion::Actors,
  parts:Vec<Shape>,
  batches:Vec<Mesh>,
  active_batches:usize,
@@ -187,16 +181,9 @@ impl Graphics{
      for i in 0..=GRID {
          let uv=vec2(i as f32,j as f32)/GRID as f32;
          let xz=uv*26.-13.;
-         let mut shade=((xz.abs().max_element()-8.9)*0.6).clamp(0.,1.)*0.62;
-         let light=vec2(0.55,1.);
-         for &(x,z,r,h,_) in &TOWERS {
-             let offset=xz-vec2(x,z);
-             let height=(offset.dot(light)/light.length_squared()).clamp(0.,1.68*h);
-             let width=r*(1.-((height/h-1.)*1.45).clamp(0.,0.99));
-             shade=shade.max(((width+0.65-(offset-light*height).length())/1.05).clamp(0.,1.));
-         }
-         let tint=Color::new(0.97-0.38*shade,0.955-0.27*shade,0.99-0.12*shade,1.);
-         floor.vertices.push(Vertex::new2(vec3(xz.x,0.,xz.y),uv,tint));
+         let shade=((xz.abs().max_element()-7.)*0.19).clamp(0.,0.76);
+         let tint=Color::new(0.89-0.55*shade,0.9-0.51*shade,0.93-0.46*shade,1.);
+         floor.vertices.push(vtx(vec3(xz.x,0.,xz.y),uv,tint,Y,2.));
          if i<GRID && j<GRID {
              let k=j*(GRID+1)+i;
              let l=k+GRID+1;
@@ -205,7 +192,10 @@ impl Graphics{
      }
  }
  let bench_on=std::env::var_os("EMBER_BENCH").is_some();
- let mut s=Self{parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,toon,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
+ let mut s=Self{
+ #[cfg(skinned)]
+ actors:motion::Actors::new(),
+ parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,toon,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
  s.terrain();s.flush_static();s.building=false;s.begin_batches();s
  }
  fn begin_batches(&mut self){
@@ -243,8 +233,7 @@ impl Graphics{
  #[inline]
  fn lit_color(world_pos:Vec3,normal:Vec3,tint:Color,tone:u32,haze_on:bool)->Color{
   let ndl=normal.dot(SUN_DIR);
-  let band=((ndl+0.11)/0.23).clamp(0.,1.);
-  let sun_lit=0.56*band*band*(3.-2.*band)+0.44*ndl.max(0.);
+  let sun_lit=0.18+0.82*ndl.max(0.);
   let hemi=0.5+0.5*normal.y;
   let bounce=(-normal.y).max(0.)*0.12;
   let mut c=Color::new(
@@ -314,9 +303,9 @@ impl Graphics{
   let bi=self.ensure_batch(13,36);
   let m=&mut self.batches[bi];
   let center=m.vertices.len() as u16;
-  m.vertices.push(Vertex::new2(pos,Vec2::ZERO,Color::new(0.18,0.11,0.08,alpha)));
+  m.vertices.push(Vertex::new2(pos,Vec2::ZERO,Color::new(0.028,0.025,0.021,alpha)));
   for (cx,sz) in SHADOW_RING{
-   m.vertices.push(Vertex::new2(pos+vec3(cx*rx,0.,sz*rz),Vec2::ZERO,Color::new(0.18,0.11,0.08,0.)));
+   m.vertices.push(Vertex::new2(pos+vec3(cx*rx,0.,sz*rz),Vec2::ZERO,Color::new(0.028,0.025,0.021,0.)));
   }
   for i in 0..12u16{
    let next=(i+1)%12;
@@ -326,35 +315,6 @@ impl Graphics{
  fn ball(&mut self,o:Vec3,sz:Vec3,c:u32){self.add(BALL,o,sz,I,c)}
  fn ball_lod(&mut self,o:Vec3,sz:Vec3,c:u32){self.add(ORB_LOD,o,sz,I,c)}
  fn ball_tiny(&mut self,o:Vec3,sz:Vec3,c:u32){self.add(ORB_TINY,o,sz,I,c)}
- fn flower(&mut self,pos:Vec3,sway:f32,tone:u32){
-  let bi=self.ensure_batch(6,12);
-  let m=&mut self.batches[bi];
-  let off=m.vertices.len() as u16;
-  let c=Self::lit_color(pos,Y,color(tone),tone,false);
-  let tip=pos+vec3(sway*0.16,0.22,sway*0.08);
-  for p in [pos-vec3(0.08,0.,0.),pos+vec3(0.08,0.,0.),pos-vec3(0.,0.,0.08),pos+vec3(0.,0.,0.08),tip,pos+Y*0.05]{
-   m.vertices.push(Vertex::new2(p,Vec2::ZERO,c));
-  }
-  for tri in [[off,off+1,off+4],[off+1,off,off+4],[off+2,off+3,off+4],[off+3,off+2,off+4]]{
-   m.indices.extend_from_slice(&tri);
-  }
- }
- fn grass_tuft(&mut self,pos:Vec3,ang:f32,h:f32){
-  let bi=self.ensure_batch(6,6);
-  let m=&mut self.batches[bi];
-  let off=m.vertices.len() as u16;
-  let base_c=Self::lit_color(pos,Y,color(0x2f7d3a),0x2f7d3a,true);
-  let tip_c=Self::lit_color(pos+Y*h,Y,color(0xa2d64b),0xa2d64b,true);
-  let d0=vec3(ang.cos(),0.,ang.sin())*0.14;
-  let d1=vec3(-ang.sin(),0.,ang.cos())*0.14;
-  m.vertices.push(vtx(pos-d0,vec2(-1.,0.),base_c,Y,0.1));
-  m.vertices.push(vtx(pos+d0,vec2(-1.,0.),base_c,Y,0.1));
-  m.vertices.push(vtx(pos+Y*h+d0*0.2,vec2(-1.,1.),tip_c,Y,0.28));
-  m.vertices.push(vtx(pos-d1,vec2(-1.,0.),base_c,Y,0.1));
-  m.vertices.push(vtx(pos+d1,vec2(-1.,0.),base_c,Y,0.1));
-  m.vertices.push(vtx(pos+Y*h*0.88+d1*0.25,vec2(-1.,0.9),tip_c,Y,0.28));
-  m.indices.extend_from_slice(&[off,off+1,off+2,off+3,off+4,off+5]);
- }
  fn rod(&mut self,a:Vec3,b:Vec3,r:f32,c:u32){
  let d=b-a;if d.length()<0.0001{return}
  self.add(CAP,(a+b)*0.5,vec3(r,d.length(),r),Quat::from_rotation_arc(Y,d.normalize()),c)
@@ -376,7 +336,7 @@ impl Graphics{
     let n=(base_n+right*nx).normalize_or_zero();
     let vpos=pos+rot*vec3(sx,0.,dz);
     let c=Self::lit_color(vpos,n,tint,tone,false);
-    m.vertices.push(vtx(vpos,Vec2::ZERO,c,n,0.24));
+    m.vertices.push(vtx(vpos,vec2(sx,i as f32*0.7),c,n,6.));
    }
   }
   for i in 0..4u16{
@@ -386,256 +346,24 @@ impl Graphics{
    }
   }
  }
- fn terrain(&mut self){
-  // 1. Open medieval courtyard balustrades, cardinal bridge arches, and stone causeways
-  for side in 0..4{
-   let angle=side as f32*PI*0.5;
-   let dir=forward(angle);
-   let right=forward(angle+PI*0.5);
-   let wall_at=dir*10.8;
-   // Low stone curb + raised coping rail with open center gate gap (k=0) for clear bridge access & moat sightlines
-   for span_off in [-6.0f32,6.0]{
-    let span_pos=wall_at+right*span_off;
-    let curb_sz=if side%2==0{vec3(9.6,0.16,0.46)}else{vec3(0.46,0.16,9.6)};
-    let rail_sz=if side%2==0{vec3(9.8,0.10,0.56)}else{vec3(0.56,0.10,9.8)};
-    self.block_box(span_pos+Y*0.08,curb_sz,0xc3a584);
-    self.block_box(span_pos+Y*0.72,rail_sz,0xffdfae);
-   }
-   // Turned medieval stone balusters between columns (skipping central gate opening)
-   let bal_rot=Quat::from_rotation_y(-angle);
-   for k in -9i32..=9{
-    if k.abs()<=1{continue}
-    let bx=k as f32*1.0+if k>0{0.5}else{-0.5};
-    if bx.abs()>9.6{continue}
-    self.add(BALUSTER,wall_at+right*bx+Y*0.14,vec3(0.14,0.56,0.14),bal_rot,0xe7d2a7);
-   }
-   // Outer terrace plinth & stone bridge over moat
-   let bridge_sz=if side%2==0{vec3(3.4,0.45,6.2)}else{vec3(6.2,0.45,3.4)};
-   self.block_box(dir*14.4-Y*0.24,bridge_sz,0xb89c7d);
-   for s in [-1.5,1.5]{
-    self.add(COLUMN,dir*12.5+right*s-Y*0.1,vec3(0.32,1.15,0.32),I,0xd8be91);
-    self.ball_lod(dir*12.5+right*s+Y*1.08,Vec3::splat(0.16),GOLD);
-   }
-   // Sculpted stone gateway arch at each cardinal courtyard entrance
-   let arch_rot=Quat::from_rotation_y(-angle);
-   self.add(ARCH,dir*10.75+Y*1.52,vec3(1.98,1.58,0.68),arch_rot,0xe7d2a7);
-   self.add(GEM,dir*10.75+Y*3.12,vec3(0.14,0.24,0.14),arch_rot,GOLD);
-
-   for k in -5i32..=5{
-    let a=dir*10.75+right*(k as f32*2.);
-    let is_corner=k.abs()==5;
-    let is_gate=k.abs()==1;
-    let h=if is_corner{1.75}else if is_gate{1.68}else if k%2==0{1.28}else{0.92};
-    if k!=0{
-     self.add(COLUMN,a,vec3(if is_corner{0.46}else{0.38},h,if is_corner{0.46}else{0.38}),I,0xe1c998);
-     if is_corner{
-      // Corner wrought-iron & gold courtyard lantern
-      self.add(LANTERN,a+Y*h,vec3(0.24,0.42,0.24),I,0x354263);
-      self.ball_tiny(a+Y*(h+0.26),Vec3::splat(0.12),0xffc857);
-     }else{
-      self.ball_lod(a+Y*h,Vec3::splat(if is_gate{0.21}else{0.175}),GOLD);
-     }
-    }
-    // Varied courtyard planter hedges outside the wall
-    if !is_corner&&k!=0{
-     let bush_col=[0x468f35,0x2f7443,0x85b337,0x5ba33a];
-     for j in 0..3{
-      let o=a+dir*0.66+right*(j as f32*0.66-0.66);
-      let b_h=0.42+0.12*((k+j as i32) as f32*1.3).sin().abs();
-      self.ball_lod(o+Y*0.24,vec3(0.66,b_h,0.56),bush_col[((k.abs() as usize)+j)%4]);
-     }
-    }
-   }
-   self.flush_static();
-  }
-
-  // 2. Surrounding turquoise-cerulean moat & rolling emerald valley hills + distant peaks (split into 4 quadrants for culling)
-  let segs=64usize;
-  let rings:[f32;6]=[12.2,17.2,23.5,34.0,47.0,63.0];
-  let hill_h=|r:f32,ang:f32|->f32{
-   if r<17.4{-0.42}
-   else if r<24.0{0.25+0.35*(ang*3.).sin()+0.20*(ang*5.).cos()}
-   else if r<35.0{0.9+0.9*(ang*4.+0.5).sin()+0.5*(ang*7.).cos()}
-   else if r<48.0{1.8+1.4*(ang*3.-0.4).sin()+0.8*(ang*6.).cos()}
-   else{3.2+2.6*(ang*5.+0.8).sin().abs()+1.1*(ang*9.).cos()}
-  };
-  let ring_col=|r:f32,h:f32|->u32{
-   if r<17.4{0x3ab6e8}
-   else if r<25.0{0x57a83e}
-   else if r<36.0{0x428f47}
-   else if r<49.0{0x32784e}
-   else if h>5.0{0xc8e4f7}
-   else{0x4c799e}
-  };
-  let haze_on=self.building;
-  for q in 0..4{
-   let s_start=q*(segs/4);
-   let s_end=(q+1)*(segs/4);
-   for ri in 0..rings.len()-1{
-    let r0=rings[ri];let r1=rings[ri+1];
-    let bi=self.ensure_batch((s_end-s_start)*4,(s_end-s_start)*6);
-    let m=&mut self.batches[bi];
-    for s in s_start..s_end{
-     let a0=s as f32/segs as f32*TAU;
-     let a1=(s+1) as f32/segs as f32*TAU;
-     let h00=hill_h(r0,a0);let h10=hill_h(r1,a0);
-     let h11=hill_h(r1,a1);let h01=hill_h(r0,a1);
-     let p=[
-      vec3(a0.sin()*r0,h00,-a0.cos()*r0),
-      vec3(a0.sin()*r1,h10,-a0.cos()*r1),
-      vec3(a1.sin()*r1,h11,-a1.cos()*r1),
-      vec3(a1.sin()*r0,h01,-a1.cos()*r0),
-     ];
-     let n=(p[1]-p[0]).cross(p[3]-p[0]).normalize_or_zero();
-     let n=if n.y<0.{-n}else{n};
-     let tone=ring_col(r1,(h10+h11)*0.5);
-     let c=Self::lit_color((p[0]+p[2])*0.5,n,color(tone),tone,haze_on);
-     quad(m,p,[Vec2::ZERO;4],c);
-    }
-   }
-   self.flush_static();
-  }
-
-  // Two uneven ridgelines give the distant horizon depth as the camera moves.
-  for layer in 0..2 {
-   let radius=if layer==0{102.}else{74.};
-   let point=|i:usize| {
-    let a=(i%192) as f32*TAU/192.;
-    let k=a+layer as f32*2.17;
-    let ridge=1.-(k*6.+(k*3.).cos()).sin().abs();
-    let h=if layer==0{15.+ridge*17.}else{7.+ridge*8.};
-    forward(a)*(radius+4.*(k*17.).sin())+Y*(h+2.*(k*13.).sin()+1.3*(k*37.).sin())
-   };
-   for i in 0..192{
-    let a=point(i);
-    let b=point(i+1);
-    let slope=(b.y-a.y).clamp(-2.,2.);
-    let tone=match (layer,slope>0.) {
-     (0,true)=>0xb6ccdf,(0,false)=>0x91b3d4,
-     (_,true)=>0x83abc2,_=>0x7198b2
-    };
-    let bi=self.ensure_batch(8,12);
-    let mesh=&mut self.batches[bi];
-    let foot=|p:Vec3|vec3(p.x*0.86,-2.,p.z*0.86);
-    let line=|p:Vec3|if layer==0{p.lerp(foot(p),((p.y-20.)*0.017).clamp(0.,0.25))}else{p};
-    quad(mesh,[foot(a),foot(b),line(b),line(a)],[Vec2::ZERO;4],color(tone));
-    for v in mesh.vertices.iter_mut().rev().skip(2).take(2){v.color=color(0xc5dfeb).into()}
-    if layer==0 && a.y.max(b.y)>20. {
-     quad(mesh,[line(a),line(b),b,a],[Vec2::ZERO;4],color(if slope>0.{0xfff4e1}else{0xd7e8f8}));
-    }
-    if i%48==47{self.flush_static()}
-   }
-  }
-
-  // 3. Varied castle towers (grouped into 4 quadrants for tight batching + culling)
-  for (idx,(x,z,rad,ht,roof_col)) in TOWERS.iter().copied().enumerate(){
-   let p=vec3(x,-0.4,z);
-   self.add(COLUMN,p,vec3(rad*1.12,0.75,rad*1.12),I,0xbba282);
-   self.add(TOWER,p+Y*0.35,vec3(rad,ht,rad),I,0xf2d3a3);
-   self.add(RING,p+Y*(ht*0.71+0.35),vec3(rad*0.82,0.74,rad*0.82),I,0xad7962);
-   self.add(RING,p+Y*(ht*0.94+0.35),vec3(rad*0.95,0.94,rad*0.95),I,0xf7e2bd);
-   self.add(RING,p+Y*(ht+0.26),vec3(rad*1.035,1.05,rad*1.035),I,0x374f7b);
-   self.add(ROOF,p+Y*(ht+0.25),vec3(rad*1.18,ht*0.68,rad*1.18),I,roof_col);
-   let tip_y=ht+0.25+ht*0.68;
-   for (height,radius) in [(0.16,0.84),(0.40,0.55),(0.64,0.31)] {
-    self.add(RING,p+Y*(ht+0.25+ht*0.68*height),vec3(rad*radius,0.52,rad*radius),I,0x344e77);
-   }
-   self.add(RING,p+Y*(tip_y-ht*0.105),vec3(rad*0.21,0.58,rad*0.21),I,GOLD);
-   self.ball_lod(p+Y*tip_y,Vec3::splat(0.22),GOLD);
-   self.rod(p+Y*tip_y,p+Y*(tip_y+1.25),0.04,GOLD);
-   for j in 0..12{
-    let d=forward(j as f32*PI/6.);
-    self.ball_tiny(p+Y*(ht*0.72)+d*(rad*0.79),vec3(0.13,0.38,0.13),0x354263);
-   }
-   // Climbing ivy drapes on castle towers
-   for v in 0..3{
-    let va=idx as f32*1.4+v as f32*2.1;
-    let vd=forward(va);
-    let vr=Quat::from_rotation_y(-va);
-    let ivy_y=0.9+v as f32*(ht*0.26);
-    self.add(IVY,p+vd*(rad*0.84)+Y*ivy_y,vec3(0.55,1.35,0.45),vr,[0x347c48,0x4ea344,0x67b84a][v]);
-   }
-   if idx%2==1{self.flush_static();}
-  }
-
-  // 4. Varied broadleaf oaks, pine groves & mossy boulders on outer banks (clustered per quadrant)
-  for q in 0..4{
-   for i in (q*5)..((q+1)*5){
-    let ang=i as f32*TAU/20.+0.16;
-    let dist=19.2+(i as f32*1.7).sin()*2.4;
-    let p=vec3(ang.sin()*dist,hill_h(dist,ang)-0.2,-ang.cos()*dist);
-    if i%3==0{
-     let s=2.1+((i as f32)*2.3).cos().abs()*1.2;
-     let tilt=Quat::from_rotation_z(((i as f32)*3.1).sin()*0.06);
-     self.rod(p,p+Y*2.,0.23,0x644536);
-     self.add(TREE,p+Y*1.25,vec3(s,s*2.75,s),tilt,0x235f50);
-     for k in 0..8 {
-         let ang=k as f32*2.4;
-         let level=k as f32/9.;
-         let sz=s*(1.-level*0.58);
-         let branch=p+Y*(1.2+level*s*2.05)+forward(ang)*(sz*0.60);
-         self.add(TREE,branch,vec3(sz*0.54,sz*0.98,sz*0.54),
-             Quat::from_rotation_y(-ang)*Quat::from_rotation_x(-0.23),[0x327c57,0x468758,0x3b7550][k%3]);
-     }
-    }else{
-     let ht=3.6+((i as f32)*1.9).cos()*1.3;
-     let lean=forward(ang+1.2)*0.35;
-     self.rod(p,p+Y*ht+lean,0.30,0x734028);
-     let greens=[0x296956,0x8fb84e,0x518e47,0xb6cc63,0x398361,0x65a349];
-     for j in 0..7{
-      let u=j as f32*1.68+i as f32;
-      let r_can=if j==6{0.}else{1.15};
-      let y_can=if j==6{ht+1.35}else{ht+u.cos()*0.45+0.4};
-      let crown=p+lean+forward(u)*r_can+Y*y_can;
-      self.rod(p+Y*(ht*0.54),crown,0.13,0x734028);
-      let c_rot=Quat::from_rotation_y(u*1.3+i as f32)*Quat::from_rotation_x((u+j as f32).sin()*0.14);
-      self.add(FOLIAGE,crown-Y*0.45,vec3(1.58,1.25,1.58),c_rot,greens[(i+j)%6]);
-      for n in 0..2 {
-          let leaf=crown+forward(u+n as f32*2.6)*0.95+Y*(0.28+0.32*(u+n as f32).sin());
-          self.add(FOLIAGE,leaf-Y*0.25,vec3(0.95,0.72,0.95),Quat::from_rotation_y(u+n as f32),greens[(i+j+n+1)%6]);
-      }
-     }
-    }
-    if i%2==0{
-     let rp=p+forward(ang+0.6)*1.8;
-     self.add(ROCK,rp,vec3(0.95,0.65,0.85),Quat::from_rotation_y(ang),0x8f949b);
-    }
-   }
-   for i in (q*6)..((q+1)*6){
-    let ang=i as f32*TAU/24.+0.08;
-    let dist=27.5+(i as f32*2.1).cos()*4.5;
-    let p=vec3(ang.sin()*dist,hill_h(dist,ang)-0.3,-ang.cos()*dist);
-    let s=1.65+(i as f32*1.3).sin().abs()*0.95;
-    self.add(TREE,p,vec3(s,s*3.0,s),I,[0x24705a,0x1f624e,0x2b7556][i%3]);
-   }
-   // Wind-swept meadow grass tufts across the emerald valley hills (GPU-animated in toon.rs)
-   let ang_start=q as f32*PI*0.5+0.12;
-   let ang_end=(q+1) as f32*PI*0.5-0.12;
-   for g in 0..56{
-    let u=g as f32/55.;
-    let ang=ang_start+(ang_end-ang_start)*u+((g as f32*3.7).sin()*0.02);
-    let r_g=17.8+((g as f32*2.9).cos()*0.5+0.5)*7.2;
-    let gp=vec3(ang.sin()*r_g,hill_h(r_g,ang)-0.04,-ang.cos()*r_g);
-    let gh=0.45+((g as f32*5.1).sin()*0.5+0.5)*0.45;
-    self.grass_tuft(gp,ang+g as f32*1.1,gh);
-   }
-   self.flush_static();
-  }
- }
  fn weapon(&mut self,at:Vec3,rot:Quat,which:u8,pull:f32,scale:f32){
  let pt=|x,y,z|at+rot*vec3(x,y,z)*scale;
  if which==1{
- self.rod(pt(0.,-0.18,0.),pt(0.,0.17,0.),0.035*scale,TAN);
- self.add(BLADE,pt(0.,0.14,0.),vec3(0.124,0.968,0.154)*scale,rot,0x16304b);
-   self.add(BLADE,pt(0.,0.15,0.),vec3(0.106,0.942,0.21)*scale,rot,0xe6f8ff);
-   for side in [-1.,1.]{
-       self.rod(pt(0.,0.22,side*0.065),pt(0.,0.86,side*0.055),0.013*scale,0x238ab4);
-   }
- self.rod(pt(-0.21,0.14,0.),pt(0.21,0.14,0.),0.035*scale,GOLD);
- for k in [-1.,1.]{self.ball(pt(k*0.2,0.145,0.),Vec3::splat(0.048*scale),GOLD)}
- self.ball(pt(0.,0.14,0.),Vec3::splat(0.085*scale),GOLD);
- self.ball(pt(0.,0.14,0.064),Vec3::splat(0.048*scale),0x0e9df4);
- self.ball(pt(0.,-0.16,0.),Vec3::splat(0.061*scale),GOLD)
+ self.rod(pt(0.,-0.185,0.),pt(0.,0.142,0.),0.027*scale,0x382128);
+ for i in 0..9{
+     let y=-0.145+i as f32*0.03;
+     self.rod(pt(0.,y,0.),pt(0.,y+0.008,0.),0.028*scale,0x99663e);
+ }
+ self.add(BLADE,pt(0.,0.135,0.),vec3(0.081,0.96,0.081)*scale,rot,0xb5c8da);
+ self.add(BLADE,pt(0.,0.135,0.),vec3(0.061,0.93,0.099)*scale,rot,0x647b91);
+ for side in [-1.,1.]{
+     self.rod(pt(0.,0.19,side*0.03),pt(0.,0.82,side*0.028),0.007*scale,0xddecf4);
+     self.rod(pt(0.,0.135,0.),pt(0.154*side,0.123,0.),0.019*scale,0xc49152);
+     self.rod(pt(0.154*side,0.123,0.),pt(0.194*side,0.082,0.),0.015*scale,0x765034);
+     self.ball(pt(0.194*side,0.082,0.),Vec3::splat(0.021*scale),0xd3ac6c);
+ }
+ self.add(GEM,pt(0.,0.132,0.),vec3(0.059,0.078,0.055)*scale,rot,0xb7884a);
+ self.add(GEM,pt(0.,-0.19,0.),vec3(0.042,0.072,0.042)*scale,rot,0xb7884a)
  }else if which==3{
      let tip=pt(0.,1.,-0.11);
      self.rod(pt(0.,-0.2,0.),pt(0.,0.34,0.),0.036*scale,TAN);
@@ -673,18 +401,19 @@ impl Graphics{
      for i in step.saturating_sub(10)..=(step+34).min(FINISH){
          let (pos,w)=platform(i);
          let checkpoint=i%INTERVAL==0;
-         let trim=if checkpoint{GOLD}else if i==step+1{0x54fbd6}else{0x487485};
-         let stone=if checkpoint{0xf8dc97}else if i==step+1{0x94ffe5}else{[0xd4ddcf,0xd3d5ed,0xf0d6b1][(i/10)%3]};
-         self.block_box(pos-Y*0.32,vec3(w*0.91,0.43,w*0.91),0x2c415e);
-         self.block_box(pos-Y*0.14,vec3(w,0.1,w),trim);
-         self.block_box(pos-Y*0.05,vec3(w,0.1,w),stone);
-         self.add(GEM,pos-Y*0.95,vec3(0.46,0.9,0.46),I,trim);
+         let trim=if checkpoint{GOLD}else if i==step+1{0x75b29f}else{0x487485};
+         self.masonry(pos-Y*0.41,vec3(w*0.94,0.6,w*0.94),I,3.,0.84);
+         self.block_box(pos-Y*0.145,vec3(w,0.07,w),trim);
+         for j in 0..6{
+             let x=(j as f32-2.5)*w/6.;
+             self.masonry(pos+vec3(x,-0.055,0.),vec3(w/6.-0.012,0.11,w),I,4.,if checkpoint{1.45}else{1.16});
+         }
          if i<FINISH {
              let d=platform(i+1).0-pos;
              let f=vec3(d.x,0.,d.z).normalize();
              let tip=pos+Y*0.024+f*0.36;
              for side in [-1.,1.]{
-                 self.rod(tip,tip-f*0.38+f.cross(Y)*side*0.32,0.04,0x174263);
+                 self.rod(tip,tip-f*0.38+f.cross(Y)*side*0.32,0.04,if checkpoint{GOLD}else{0xe9dfc5});
              }
          }
          if checkpoint{
@@ -696,6 +425,7 @@ impl Graphics{
          }
      }
  }
+ #[cfg(any(not(skinned),test))]
  fn foot_local(anim:&AnimState,move_dir:Vec2,move_blend:f32,run_blend:f32,idle_sway:f32,air_vy:f32,side:f32)->(Vec3,f32,f32){
   let lat_half=0.079;
   let fwd_half=0.355;
@@ -730,23 +460,24 @@ impl Graphics{
  }
 
  pub fn render(&mut self,w:&World,me:&Hero,view:u8,time:f32,extra:f32)->Camera3D{
- let f=look(me.yaw,me.pitch);let right=forward(me.yaw+PI*0.5);let up=right.cross(f);
+ let f=look(me.yaw,me.pitch);let right=forward(me.yaw+PI*0.5);
+ #[cfg(not(skinned))] let up=right.cross(f);
  let sway=me.gait.sin()*(me.vel.xz().length()/5.).min(1.);
  let eye=me.eye()+Y*(sway*0.013);
  let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:(68.+extra).to_radians(),z_far:150.,z_near:0.025,..Default::default()};
  if view==3{
      let ratio=screen_width()/screen_height().max(1.);
-     let arm=4.42*(1.7778/ratio).max(1.);
-     let offset=-0.29;
+     let arm=4.13*(1.7778/ratio).max(1.);
+     let offset=-0.265;
      cam.position=vec3(offset,1.36,arm);
-     cam.target=vec3(offset,0.91,0.);
+     cam.target=vec3(offset,0.84,0.);
      cam.fovy=41.0f32.to_radians();
  }else if view!=0{
  let back=if view==1{-1.}else{1.};
- let mut arm=f*back*4.75+Y*0.94+right*0.78;
+ let mut arm=f*back*3.45+Y*0.68+right*0.72;
  if me.course.is_none(){for j in [0,2]{if (eye[j]+arm[j]).abs()>10.05{arm*=((10.05*arm[j].signum()-eye[j])/arm[j]).clamp(0.15,1.)}}}
  cam.position=eye+arm;cam.position.y=cam.position.y.max(0.32);
- cam.target=if view==1{eye+f*if me.weapon()==2{9.}else{3.}}else{eye-Y*0.38};
+ cam.target=if view==1{eye-Y*0.52+f*if me.weapon()==2{9.}else{3.}}else{eye-Y*0.38};
  }
  self.sky.draw(&cam,time);
  set_camera(&cam);
@@ -771,80 +502,7 @@ impl Graphics{
  self.begin_batches();
  let dt=if self.last_time>0.{(time-self.last_time).clamp(0.0005,0.05)}else{1./60.};
  self.last_time=time;
- // Animated courtyard banners, swaying blossoms, lantern flames & atmospheric motes
- for (i,&(bx,bz,rad,ht,_)) in TOWERS.iter().enumerate(){
-  let base_rot=Quat::from_rotation_y((-bx).atan2(-bz)+PI);
-  let col=[0x166e83,0x274996,0xa83241,0x164c8a][i%4];
-  let anchor=vec3(bx,ht*0.69,bz)+base_rot*vec3(0.,0.,-rad*0.96);
-  let bar=base_rot*Vec3::X*0.53;
-  self.rod(anchor-bar,anchor+bar,0.035,GOLD);
-  let mut bpos=anchor;
-  let mut rows=[(anchor,base_rot,0.28);5];
-  for seg in 0..5{
-   let u=seg as f32;
-   let wave=(time*2.6-u*0.85+bx).sin()*0.14;
-   let srot=base_rot*Quat::from_rotation_x(-0.08-wave);
-   rows[seg]=(bpos,srot,if seg==4{0.01}else{0.41});
-   bpos+=srot*vec3(0.,-0.42,0.);
-  }
-  self.cape(rows,col);
-  self.add(GEM,rows[1].0+base_rot*vec3(0.,-0.15,-0.045),vec3(0.175,0.31,0.05),base_rot,GOLD);
- }
- for i in 0..20{
-  let side=i/5;let k=(i%5) as f32*2.-4.;
-  let dir=forward(side as f32*PI*0.5);let right=forward(side as f32*PI*0.5+PI*0.5);
-  let base=dir*11.35+right*k+Y*0.58;
-  let sway=(time*2.2+i as f32*0.9).sin();
-  let flower_col=[0xffd24a,0xff7b89,0xb99aff,0xfff1c7][i%4];
-  self.flower(base,sway,flower_col);
- }
- for sx in [-10.75,10.75]{for sz in [-10.75,10.75]{
-  let pulse=0.11+0.025*(time*7.5+sx+sz).sin();
-  self.ball_tiny(vec3(sx,2.02,sz),Vec3::splat(pulse),0xffc857);
- }}
- for i in 0..16{
-  let f=i as f32;
-  let mx=(time*0.35+f*1.9).sin()*9.2;
-  let mz=(time*0.28+f*2.7).cos()*9.2;
-  let my=1.1+((time*0.8+f*1.3).sin()*0.5+0.5)*2.4;
-  self.ball_tiny(vec3(mx,my,mz),Vec3::splat(0.032),0xfff1c7);
- }
- // Wind Waker stylized moat wave glints & perimeter swirling wind ribbons (kept clear of crosshair)
- for i in 0..16{
-  let a=i as f32*TAU/16.+time*0.18;
-  let r_w=13.2+2.6*((i as f32*1.7+time*0.6).sin()*0.5+0.5);
-  let wp=vec3(a.sin()*r_w,-0.38,-a.cos()*r_w);
-  let wdir=vec3(a.cos(),0.,a.sin());
-  let bi=self.ensure_batch(4,6);
-  let m=&mut self.batches[bi];
-  let w_col=Color::new(0.86,0.98,1.0,0.68);
-  let perp=vec3(a.sin(),0.,-a.cos())*0.16;
-  quad(m,[wp-wdir*0.95-perp,wp+wdir*0.95-perp,wp+wdir*0.95+perp,wp-wdir*0.95+perp],[Vec2::ZERO;4],w_col);
- }
- if view!=0||me.course.is_none(){
-  for g in 0..2{
-   let cyc=(time*0.38+g as f32*0.5).fract();
-   let ang=cyc*TAU+g as f32*PI;
-   let rad=11.6+1.2*(cyc*PI).sin();
-   let base_y=2.8+g as f32*1.1+(cyc*TAU).sin()*0.4;
-   let bi=self.ensure_batch(16,36);
-   let m=&mut self.batches[bi];
-   let off=m.vertices.len() as u16;
-   for s in 0..6{
-    let u=s as f32/5.;
-    let sa=ang-u*0.65;
-    let p=vec3(sa.sin()*rad,base_y+(u*PI*2.).sin()*0.22,-sa.cos()*rad);
-    let alpha=(u*PI).sin()*0.24*(cyc*PI).sin();
-    let wc=Color::new(0.95,0.99,1.0,alpha);
-    m.vertices.push(Vertex::new2(p-Y*0.07,Vec2::ZERO,wc));
-    m.vertices.push(Vertex::new2(p+Y*0.07,Vec2::ZERO,wc));
-   }
-   for s in 0..5u16{
-    let i0=off+s*2;
-    m.indices.extend_from_slice(&[i0,i0+1,i0+3,i0,i0+3,i0+2]);
-   }
-  }
- }
+ self.braziers(time);
  if let Some(i)=me.course{self.trail(i,time)}
  self.anims.retain(|id,_|w.p.iter().any(|p|p.id==*id));
  for p in &w.p{
@@ -858,7 +516,7 @@ impl Graphics{
      if local.pos.y>=0.{self.soft_shadow(vec3(p.pos.x,p.floor_height()+0.01,p.pos.z),0.35,0.29,0.3)}
   }else{
   let shadow_scale=(1.-p.pos.y*0.14).clamp(0.45,1.);
-  let shadow_alpha=(0.38-p.pos.y*0.08).clamp(0.12,0.38);
+  let shadow_alpha=(0.56-p.pos.y*0.10).clamp(0.12,0.56);
   let base=vec3(p.pos.x,0.013,p.pos.z);
   for i in 1..=5 {
       let t=i as f32/5.;
@@ -866,7 +524,12 @@ impl Graphics{
   }
   self.soft_shadow(vec3(p.pos.x,0.012,p.pos.z),0.56*shadow_scale,0.44*shadow_scale,shadow_alpha);
   }
-  if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){self.hero(p,&anim,time,p.id==me.id)}
+  if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){
+    #[cfg(not(skinned))]
+    self.hero(p,&anim,time,p.id==me.id);
+    #[cfg(skinned)]
+    self.draw_actor(p,&anim,time,cam.position);
+  }
   self.anims.insert(p.id,anim);
   if let Some((o,_,item,_))=p.drop{self.weapon(o+Y*(0.25+0.07*(time*3.).sin()),Quat::from_rotation_y(time),item,0.,0.55)}
  }
@@ -880,6 +543,8 @@ impl Graphics{
  let first=self.active_batches-1;
  let start=self.batches[first].vertices.len();
  let item=if me.course.is_some(){0}else if me.enemy==0 {1}else{me.weapon()};
+ #[cfg(not(skinned))]
+ let (anchor,r)={
  let skin=me.skin.min(3);
  let cloth=[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin];
  let arm_col=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
@@ -897,6 +562,10 @@ impl Graphics{
  self.rod(elbow.lerp(anchor,0.70),wrist,0.083,GOLD);
  self.rod(wrist,anchor,0.059,INK);
  self.ball(anchor,Vec3::splat(0.073),if skin==0{SILVER}else{TAN});
+ (anchor,r)
+ };
+ #[cfg(skinned)]
+ let (anchor,r)=self.draw_hands(me,item,eye,time,sway);
  for (index,batch) in self.batches[first..self.active_batches].iter_mut().enumerate(){
      let skip=if index==0{start}else{0};
      for v in &mut batch.vertices[skip..] {

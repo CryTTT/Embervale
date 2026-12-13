@@ -218,7 +218,11 @@ impl Ui{
  if action("<",px-158.,588.,46.,46.,false){event=6}
  if action(name,px-102.,588.,204.,46.,false){event=7}
  if action(">",px+112.,588.,46.,46.,false){event=8}
- self.label(["Sun Knight","Wildwood Ranger","Star Mage","Fox Scout"][skin],px,662.,23.,CREAM);
+ #[cfg(skinned)]
+ let classes=["Paladin","Archer","Vanguard","Ninja"];
+ #[cfg(not(skinned))]
+ let classes=["Sun Knight","Wildwood Ranger","Star Mage","Fox Scout"];
+ self.label(classes[skin],px,662.,23.,CREAM);
  if action("Controls",1092.,634.,145.,43.,false){event=9}
  if action("Quit",56.,634.,97.,43.,false){event=10}
  if active{event}else{0}

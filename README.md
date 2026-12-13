@@ -1,6 +1,6 @@
 # Embervale
 
-A native Windows fantasy dueling game built in Rust. Bevy 0.15.3 schedules gameplay and manages player entities. Macroquad handles the window, input and rendering. Sculta 0.4.6 exports the embedded 3D meshes.
+A native Windows fantasy dueling game built in Rust. Bevy 0.15.3 schedules gameplay and manages player entities. Macroquad handles the window, input and rendering. Blender 4.5 exports the skinned character meshes and animations. Sculta supplies some smaller props.
 
 ## Play
 
@@ -70,9 +70,31 @@ Codex maintains gameplay, networking, server simulation, movement, input, matchm
 
 The renderer receives an interpolated Hero. Position uses Y up. Gait accumulates from horizontal travel in radians. A blocked axis stops contributing to movement. Use matching client and server builds. The live menu draws the same models as the arena. See [COLLABORATION.md](COLLABORATION.md) for the local mailbox.
 
-## Local character motion
+## The forest keep
 
-The packaged Windows build embeds the local motion bake. Clean checkouts use the procedural poses until you bake the clips. In Mixamo use Default Character, FBX Binary, Without Skin, 30 fps and no keyframe reduction. Leave trim and speed at defaults and In Place off. Use these exact variants because the frame ranges in `bake_motion.py` follow their timing.
+The courtyard is modeled in Rust. Its materials use the [Stone Floor](https://polyhaven.com/a/stone_floor) color and normal maps, [Mossy Stone Wall](https://polyhaven.com/a/mossy_stone_wall) and [Medieval Wood](https://polyhaven.com/a/medieval_wood). The surrounding forest uses the [Misty Pines](https://polyhaven.com/a/misty_pines) panorama. All four are from [Poly Haven](https://polyhaven.com/license).
+
+## Full character build
+
+The packaged Windows game contains four skinned actors and ten animation clips. Look for **Paladin** in the menu to identify this version. The first-person rig uses the selected model's hand and forearm. Character skinning runs in the Rust renderer. Multiplayer movement, hits and collision remain authoritative on the host.
+
+To rebuild locally, obtain the FBXs from [Mixamo](https://www.mixamo.com/). Use FBX Binary at 30 fps without keyframe reduction. Keep the FBXs and generated rigs directory local. The build embeds them, so players can launch the executable directly.
+
+* Use the five Default Character motion-only downloads listed below.
+* Export Sword And Shield Slash with skin on Paladin J Nordstrom, Erika Archer, Vanguard By T. Choonyung and Ninja, in that order. Name them `Sword And Shield Slash (1).fbx` through `Sword And Shield Slash (4).fbx`.
+* On Ninja, download Sword And Shield Idle (76 intervals), Left Strafe (20), Right Strafe (20), Running Backward (19) and Standing Aim Overdraw (113) without skin. Keep the original filenames.
+* Run the following in a configured build shell. Blender writes the character pack to `rigs/`. The FBXs remain outside the game folder.
+
+```powershell
+& "$env:LOCALAPPDATA/Programs/Blender/blender-4.5.9-windows-x64/blender.exe" -b --factory-startup --python-exit-code 1 -P bake_rigs.py -- "$env:USERPROFILE/Downloads"
+$env:EMBER_REQUIRE_SKINS="1"
+cargo test --release --locked
+cargo build --release --locked
+```
+
+## Legacy fallback for checkouts without local assets
+
+Without the local rig pack, the build prints a warning and uses the previous procedural characters. The older motion-only conversion below is optional and does not produce the full characters. In Mixamo use Default Character, FBX Binary, Without Skin, 30 fps and no keyframe reduction. Leave trim and speed at defaults and In Place off. Use these exact variants because the frame ranges in `bake_motion.py` follow their timing.
 
 | Clip | Mixamo description | Frame intervals |
 | --- | --- | --- |

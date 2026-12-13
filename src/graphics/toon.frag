@@ -1,39 +1,78 @@
 #version 100
+#ifdef GL_ES
 precision highp float;
-
-varying lowp vec2 uv;
+#endif
+varying highp vec2 uv;
 varying lowp vec4 color;
 varying highp vec3 v_world;
 varying highp vec4 v_normal;
-
 uniform sampler2D Texture;
+uniform sampler2D Stone;
+uniform sampler2D Oak;
+uniform sampler2D Paving;
 uniform vec3 CamPos;
 uniform float HazeOn;
-
-void main() {
-    vec4 tex = texture2D(Texture, max(uv, vec2(0.0)));
-    vec4 base = color * tex;
-    vec3 rgb = base.rgb;
-
-    if (v_normal.w > 0.01) {
-        vec3 N = normalize(v_normal.xyz);
-        vec3 V = normalize(CamPos - v_world);
-        float ndv = clamp(dot(N, V), 0.0, 1.0);
-        float rim = pow(1.0 - ndv, 3.0) * v_normal.w;
-        vec3 sun_dir = normalize(vec3(-0.46976, 0.81959, -0.32983));
-        float sun_side = smoothstep(-0.2, 0.6, dot(N, sun_dir));
-        rgb += vec3(1.0, 0.94, 0.78) * rim * (0.35 + 0.65 * sun_side);
+uniform float Time;
+void main(){
+ vec3 p=v_world;
+ vec3 eye=normalize(CamPos-p);
+ float mode=v_normal.w;
+ vec3 c=color.rgb;
+ vec3 n=normalize(v_normal.xyz+vec3(0.,.00001,0.));
+ if(mode>6.5){
+    float h=uv.y;
+    float noise=texture2D(Stone,fract(vec2(uv.x*.3+p.x,h*.58-Time*.83))).g;
+    float flow=uv.x+.22*h*sin(13.*h-Time*8.+p.z);
+    float heat=.86-abs(flow)*.86-h+noise*.74+.08*sin(Time*11.+p.z);
+    if(heat<.17)discard;
+    gl_FragColor=vec4(1.,.26+.74*smoothstep(.14,.89,heat),.64*smoothstep(.55,.98,heat),smoothstep(.17,.34,heat));return;
+ }
+ if(mode>5.5){
+    c*=.5+texture2D(Oak,fract(uv)).g;
+    if(abs(uv.x)>.42)c+=vec3(.21,.13,.045);
+ }else if(mode>1.5){
+    vec2 xy=abs(p.xz);
+    if(mode<2.5){
+       vec2 q=p.xz/3.65;
+       vec3 paving=texture2D(Texture,fract(q)).rgb;
+       vec3 grain=texture2D(Paving,fract(q)).rgb*2.-1.;
+       vec3 bump=normalize(vec3(grain.x,grain.z,-grain.y));
+       float wet=texture2D(Stone,fract(.86*q.yx)).g*.5+texture2D(Oak,fract(.22*q)).g;
+       float grey=dot(paving,vec3(.25,.65,.1));
+       float light=clamp(dot(bump,normalize(vec3(-.42,.78,-.38))),0.,1.);
+       c*=mix(paving,vec3(grey),.66)*vec3(1.,1.06,1.13)*(.68+.63*light)*(.76+.36*wet);
+       float reflection=pow(1.-clamp(dot(eye,bump),0.,1.),3.);
+       c+=vec3(.18,.24,.29)*reflection*wet;
+       float outer=max(xy.x,xy.y);
+       float dirt=texture2D(Oak,fract(p.xz*.048+grain.xy*.007)).r;
+       c*=mix(.76,1.12,smoothstep(.18,.53,dirt));
+       c*=1.-.57*smoothstep(8.1,11.3,outer+wet*.46);
+       c*=1.-.66*(1.-smoothstep(.38,.95,length(vec2(min(xy.x,xy.y)-2.98,outer-10.56))));
+       float ring=abs(length(p.xz)-3.75);
+       c*=1.-.37*(1.-smoothstep(.03,.062,ring))*wet;
+    }else{
+       vec3 wall=texture2D(Stone,fract(uv*.33)).rgb;
+       if(mode<3.5){
+         float damp=smoothstep(0.,1.55,p.y+wall.r*.8);
+         c*=mix(wall,vec3(dot(wall,vec3(.3,.6,.1))),.52)*vec3(1.06,1.11,1.16)*(.63+.57*damp);
+         float patina=texture2D(Oak,fract(vec2(p.x+p.z,-p.y)*.084)).g;
+         c*=vec3(.65,.68,.67)+.68*patina;
+         c+=vec3(.11,.14,.17)*pow(1.-abs(dot(n,eye)),4.);
+       }else if(mode<4.5){
+         c*=texture2D(Oak,fract(uv.yx*.34)).rgb*vec3(1.15,.91,.78);
+       }else{
+         c*=vec3(.24,.23,.21)+wall*.21;
+       }
     }
-
-    if (HazeOn > 0.5) {
-        vec3 to_p = v_world - CamPos;
-        float dist = length(to_p.xz);
-        float haze = clamp((dist - 16.0) / 58.0, 0.0, 0.62);
-        vec3 sun_dir = normalize(vec3(-0.46976, 0.81959, -0.32983));
-        float sun_amt = clamp(dot(normalize(to_p + vec3(0.0, 0.001, 0.0)), sun_dir) * 0.5 + 0.5, 0.0, 1.0);
-        vec3 sky_haze = mix(vec3(0.71, 0.85, 0.93), vec3(1.0, 0.896, 0.757), sun_amt * 0.42);
-        rgb = mix(rgb, sky_haze, haze);
-    }
-
-    gl_FragColor = vec4(rgb, base.a);
+    vec2 folded=vec2(min(xy.x,xy.y),max(xy.x,xy.y));
+    float d=length(vec3(folded-vec2(2.98,10.56),p.y-1.73));
+    float fire=(.94+.06*sin(Time*9.+p.x*.35))*max(0.,1.-d*.26)/(1.+d*d);
+    c+=vec3(1.25,.49,.105)*fire*(.32+c);
+ }else if(mode>.01){
+    c+=vec3(.72,.8,.91)*pow(1.-max(0.,dot(n,eye)),4.)*mode*.41;
+    if(p.y>1.1 && p.y<2.9 && max(abs(p.x),abs(p.z))>10.2 && color.r>.63 && color.g<.79)
+       c=vec3(1.,.35+.56*color.g,.055);
+ }
+ float fog=1.-exp(-max(length(CamPos-p)-7.,0.)*.015*HazeOn);
+ gl_FragColor=vec4(mix(c,vec3(.48,.54,.56),fog),color.a);
 }

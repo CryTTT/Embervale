@@ -3,6 +3,8 @@ use macroquad::prelude::*;
 
 pub(super) struct Toon {
     mat: Option<Material>,
+    // Material only retains raw GPU identifiers.
+    _surfaces: [Texture2D; 3],
 }
 
 impl Toon {
@@ -15,7 +17,7 @@ impl Toon {
                 attribute vec4 color0;
                 attribute vec4 normal;
 
-                varying lowp vec2 uv;
+                varying highp vec2 uv;
                 varying lowp vec4 color;
                 varying highp vec3 v_world;
                 varying highp vec4 v_normal;
@@ -26,14 +28,6 @@ impl Toon {
 
                 void main() {
                     vec3 pos = position;
-                    if (texcoord.x < -0.5) {
-                        float w = texcoord.y;
-                        float gust = sin(Time * 2.4 + pos.x * 0.38 + pos.z * 0.31) * 0.7
-                                   + sin(Time * 4.1 + pos.x * 0.85 - pos.z * 0.5) * 0.3;
-                        pos.x += (0.04 + gust * 0.16) * w;
-                        pos.z += (0.02 + gust * 0.10) * w;
-                        pos.y -= abs(gust) * 0.03 * w;
-                    }
                     vec4 world = Model * vec4(pos, 1.0);
                     v_world = world.xyz;
                     v_normal = normal;
@@ -54,6 +48,7 @@ impl Toon {
                     )),
                     ..Default::default()
                 },
+                textures: vec!["Stone".into(), "Oak".into(), "Paving".into()],
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
                     UniformDesc::new("CamPos", UniformType::Float3),
@@ -65,7 +60,18 @@ impl Toon {
         if let Err(e) = &mat {
             eprintln!("Toon material unavailable: {e:?}");
         }
-        Self { mat: mat.ok() }
+        let stone = crate::ui::image(include_bytes!("../../assets/keep/mossy_stone_wall.png"));
+        let oak = crate::ui::image(include_bytes!("../../assets/keep/medieval_wood.png"));
+        let normals = crate::ui::image(include_bytes!("../../assets/keep/stone_normal.png"));
+        if let Ok(shader) = &mat {
+            shader.set_texture("Paving", normals.clone());
+            shader.set_texture("Stone", stone.clone());
+            shader.set_texture("Oak", oak.clone());
+        }
+        Self {
+            mat: mat.ok(),
+            _surfaces: [stone, oak, normals],
+        }
     }
 
     pub(super) fn begin(&self, cam_pos: Vec3, time: f32, haze: bool) {
