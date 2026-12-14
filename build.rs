@@ -16,7 +16,7 @@ fn main() {
             let path = file.unwrap().path();
             if path.extension().is_some_and(|e| e == "png") {
                 entries.push_str(&format!(
-                    "{:?} => include_bytes!({:?}),",
+                    "{:?} => Some(include_bytes!({:?}).as_slice()),",
                     path.file_name().unwrap(),
                     path.canonicalize().unwrap()
                 ));
@@ -24,7 +24,7 @@ fn main() {
         }
         fs::write(
             dir.join("skins.rs"),
-            format!("match name {{ {entries} _ => panic!(\"missing skin\") }}"),
+            format!("match name {{ {entries} _ => None }}"),
         )
         .unwrap();
         return;

@@ -3,10 +3,13 @@ from pathlib import Path
 import sys
 import json
 import bpy
+import numpy as np
 from mathutils import Matrix
 
 source = Path(sys.argv[-1])
 out = Path(__file__).resolve().parent / 'rigs'
+if '--output' in sys.argv:
+    out = Path(sys.argv[sys.argv.index('--output')+1]).resolve()
 out.mkdir(exist_ok=True)
 # Blender Z-up -> game Y-up. Mixamo's right hand is on the negative X side.
 basis = Matrix.Diagonal((-1., 1., -1., 1.))
@@ -26,6 +29,37 @@ def vec(v):
 
 def save(name,data):
     (out/name).write_text(json.dumps(data,separators=(',',':'),allow_nan=False))
+
+def bake_detail(images, filename):
+    # Preserve the source's tangent-space normals as data, without a display
+    # transform. The alpha channel carries specular strength where supplied.
+    def find(*tokens):
+        for img in images[1:]:
+            name = Path(img.filepath).stem.lower()
+            if any(token in name for token in tokens):
+                return img
+        return None
+    normal = find('normal','stdnm','_nrm','_nor','_nm')
+    if normal is None:
+        return
+    spec = find('specular','_spec','gloss')
+    side = 1024
+    def read(img):
+        img.colorspace_settings.name = 'Non-Color'
+        if img.size[:] != (side,side):
+            img.scale(side,side)
+        pixels = np.empty(side*side*4, dtype=np.float32)
+        img.pixels.foreach_get(pixels)
+        return pixels.reshape((-1,4))
+    packed = read(normal)
+    packed[:,3] = read(spec)[:,:3].mean(axis=1) if spec else 0.36
+    data = bpy.data.images.new('Embervale detail', width=side, height=side, alpha=True, is_data=True)
+    data.alpha_mode = 'CHANNEL_PACKED'
+    data.pixels.foreach_set(packed.ravel())
+    data.file_format = 'PNG'
+    data.save(filepath=str(out/('detail_'+filename)))
+    print('detail',filename,'specular',spec is not None,flush=True)
+    bpy.data.images.remove(data)
 
 def bake_actor(i):
     rig = load('Sword And Shield Slash (%d)'%i)
@@ -57,6 +91,7 @@ def bake_actor(i):
             img = images[0]
             print('surface',i,obj.name,material.name,len(vertices),img.filepath.split('\\')[-1],flush=True)
             filename = 'skin%d_%d.png'%(i,len(parts))
+            bake_detail(images,filename)
             if max(img.size)>1024:
                 img.scale(1024,1024)
             img.file_format = 'PNG'

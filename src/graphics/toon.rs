@@ -72,6 +72,9 @@ impl Toon {
         let stone = crate::ui::image(include_bytes!("../../assets/keep/mossy_stone_wall.png"));
         let oak = crate::ui::image(include_bytes!("../../assets/keep/medieval_wood.png"));
         let normals = crate::ui::image(include_bytes!("../../assets/keep/stone_normal.png"));
+        for map in [&normals, &stone, &oak] {
+            super::surface(map, true);
+        }
         if let Ok(shader) = &mat {
             shader.set_uniform("FireRadius", crate::game::KEEP_RADIUS - 1.24);
             shader.set_texture("Paving", normals.clone());

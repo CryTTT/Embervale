@@ -3,6 +3,7 @@ use macroquad::prelude::*;
 pub(super) struct Sky {
     shader: Option<Material>,
     panorama: Texture2D,
+    _sky: Texture2D,
 }
 
 impl Sky {
@@ -23,10 +24,12 @@ impl Sky {
                 fragment: include_str!("sky.frag"),
             },
             MaterialParams {
+                textures: vec!["Clouds".into()],
                 uniforms: vec![
                     UniformDesc::new("Facing", UniformType::Float3),
                     UniformDesc::new("Across", UniformType::Float3),
                     UniformDesc::new("Above", UniformType::Float3),
+                    UniformDesc::new("Clock", UniformType::Float1),
                 ],
                 ..Default::default()
             },
@@ -34,18 +37,24 @@ impl Sky {
         if let Err(e) = &shader {
             eprintln!("Sky unavailable: {e:?}");
         }
+        let clouds = crate::ui::image(include_bytes!("../../assets/keep/kloppenheim_06.png"));
+        if let Ok(material) = &shader {
+            material.set_texture("Clouds", clouds.clone());
+        }
         Self {
             shader: shader.ok(),
-            panorama: crate::ui::image(include_bytes!("../../assets/keep/misty_pines.png")),
+            panorama: crate::ui::image(include_bytes!("../../assets/keep/alps_field.png")),
+            _sky: clouds,
         }
     }
 
-    pub(super) fn draw(&self, cam: &Camera3D, _time: f32) {
+    pub(super) fn draw(&self, cam: &Camera3D, time: f32) {
         let Some(shader) = &self.shader else { return };
         let dir = (cam.target - cam.position).normalize();
         let right = dir.cross(cam.up).normalize();
         let scale = (cam.fovy * 0.5).tan();
         shader.set_uniform("Facing", dir);
+        shader.set_uniform("Clock", time);
         shader.set_uniform(
             "Across",
             right * scale * screen_width() / screen_height().max(1.),

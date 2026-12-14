@@ -2,6 +2,7 @@
 mod action;
 mod sky;
 mod keep;
+mod gear;
 mod shadow;
 mod toon;
 #[cfg(not(skinned))]
@@ -16,6 +17,17 @@ use crate::game::*;
 use std::collections::HashMap;
 use std::f32::consts::{PI,TAU};
 pub fn color(hex:u32)->Color{Color::from_hex(hex)}
+// Use a real repeat sampler so the GPU can choose a continuous mip level
+// across tile edges. This avoids high-frequency flicker during fast strafes.
+fn surface(tex:&Texture2D,repeat:bool){
+ use macroquad::miniquad::{MipmapFilterMode,TextureWrap};
+ let id=tex.raw_miniquad_id();
+ // SAFETY: only called during setup on the render thread, before submitting meshes.
+ let gfx=unsafe{macroquad::window::get_internal_gl()};
+ if repeat{gfx.quad_context.texture_set_wrap(id,TextureWrap::Repeat,TextureWrap::Repeat);}
+ gfx.quad_context.texture_generate_mipmaps(id);
+ gfx.quad_context.texture_set_filter(id,FilterMode::Linear,MipmapFilterMode::Linear);
+}
 struct Shape{points:Vec<(Vec3,Vec3)>,faces:Vec<u16>}
 fn parse(data:&str)->Shape{
  let mut points=Vec::with_capacity(128);let mut faces=Vec::with_capacity(384);
@@ -43,7 +55,7 @@ const CAP:usize=1;
 const RING:usize=2;
 #[cfg(not(skinned))]
 const HAT:usize=5;
-const BLADE:usize=7;
+
 const COLUMN:usize=8;
 const GEM:usize=9;
 #[cfg(not(skinned))]
@@ -195,6 +207,7 @@ impl Graphics{
  let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny"),part!("foliage"),part!("baluster"),part!("arch"),part!("ivy")];
  let sky=sky::Sky::new();
  let toon=toon::Toon::new();
+ surface(&ground,true);
  let mut floor=blank();floor.texture=Some(ground);
  // Vertex ambient occlusion around the perimeter complements the sunlight depth map.
  const GRID:u16=28;
@@ -375,21 +388,7 @@ impl Graphics{
  fn weapon(&mut self,at:Vec3,rot:Quat,which:u8,pull:f32,scale:f32){
  let pt=|x,y,z|at+rot*vec3(x,y,z)*scale;
  if which==1{
- self.rod(pt(0.,-0.185,0.),pt(0.,0.142,0.),0.027*scale,0x382128);
- for i in 0..9{
-     let y=-0.145+i as f32*0.03;
-     self.rod(pt(0.,y,0.),pt(0.,y+0.008,0.),0.028*scale,0x99663e);
- }
- self.add(BLADE,pt(0.,0.135,0.),vec3(0.081,0.96,0.081)*scale,rot,0xb5c8da);
- self.add(BLADE,pt(0.,0.135,0.),vec3(0.061,0.93,0.099)*scale,rot,0x647b91);
- for side in [-1.,1.]{
-     self.rod(pt(0.,0.19,side*0.03),pt(0.,0.82,side*0.028),0.007*scale,0xddecf4);
-     self.rod(pt(0.,0.135,0.),pt(0.154*side,0.123,0.),0.019*scale,0xc49152);
-     self.rod(pt(0.154*side,0.123,0.),pt(0.194*side,0.082,0.),0.015*scale,0x765034);
-     self.ball(pt(0.194*side,0.082,0.),Vec3::splat(0.021*scale),0xd3ac6c);
- }
- self.add(GEM,pt(0.,0.132,0.),vec3(0.059,0.078,0.055)*scale,rot,0xb7884a);
- self.add(GEM,pt(0.,-0.19,0.),vec3(0.042,0.072,0.042)*scale,rot,0xb7884a)
+    self.court_blade(at,rot,scale);
  }else if which==3{
      let tip=pt(0.,1.,-0.11);
      self.rod(pt(0.,-0.2,0.),pt(0.,0.34,0.),0.036*scale,TAN);
@@ -397,19 +396,7 @@ impl Graphics{
      self.ball_lod(pt(0.,0.15,0.),Vec3::splat(0.054*scale),GOLD);
      self.ball_lod(tip,Vec3::splat(0.03*scale),GOLD);
  }else if which==2{
- for side in [-1.,1.]{
- let mut prev=at;
- for j in 1..=10{let a=j as f32*0.1;let next=pt(0.,a*0.63*side,0.27*a*a+0.055*pull*a);
- self.rod(prev,next,(0.041-0.019*a)*scale,if j==2||j>8{GOLD}else{TAN});prev=next}
- self.rod(prev,pt(0.,0.,0.27+pull*0.44),0.006*scale,SNOW);
- }
- if pull>0.{
-  let pt_arrow=pt(0.,0.,-0.48+pull*0.4);
-  let tip_arrow=pt(0.,0.,0.27+pull*0.44);
-  self.rod(pt_arrow,tip_arrow,0.015*scale,TAN);
-  self.add(GEM,pt_arrow,Vec3::splat(0.032*scale),rot*Quat::from_rotation_x(PI*0.5),SILVER);
-  self.ball(tip_arrow,Vec3::splat(0.036*scale),0xf32641);
- }
+    self.longbow(at,rot,pull,scale)
  }
  }
  fn line_to_float(&mut self,tip:Vec3,p:&Hero){

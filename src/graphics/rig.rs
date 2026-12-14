@@ -68,8 +68,30 @@ pub(super) struct Actors {
     frames: HashMap<u32, SkinFrame>,
 }
 
-fn skin(name: &str) -> &'static [u8] {
+fn baked(name: &str) -> Option<&'static [u8]> {
     include!(concat!(env!("OUT_DIR"), "/skins.rs"))
+}
+fn skin(name: &str) -> &'static [u8] {
+    baked(name).expect("Missing diffuse skin")
+}
+// Macroquad batches draw calls. A combined atlas keeps per-surface colour,
+// tangent normals and specular strength together through deferred submission.
+fn material(name: &str) -> Texture2D {
+    let mut map =
+        Image::from_file_with_format(skin(name), Some(ImageFormat::Png)).expect("Actor texture");
+    if let Some(detail) = baked(&format!("detail_{name}")) {
+        let packed =
+            Image::from_file_with_format(detail, Some(ImageFormat::Png)).expect("Surface data");
+        assert_eq!((map.width, map.height), (packed.width, packed.height));
+        map.bytes.extend_from_slice(&packed.bytes);
+    } else {
+        map.bytes
+            .extend([128, 128, 255, 92].repeat(map.width as usize * map.height as usize));
+    }
+    map.height *= 2;
+    let texture = Texture2D::from_image(&map);
+    surface(&texture, false);
+    texture
 }
 
 pub(super) fn cadence(speed: f32) -> f32 {
@@ -120,8 +142,7 @@ impl Actors {
             let bone = |name: &str| joints.iter().position(|b| b.0 == name).unwrap();
             let mut parts = Vec::new();
             for (name, points, faces) in surfaces {
-                let texture = Texture2D::from_file_with_format(skin(&name), Some(ImageFormat::Png));
-                texture.set_filter(FilterMode::Linear);
+                let texture = material(&name);
                 let sleeve = |hand: &str, elbow: &str| {
                     faces
                         .chunks_exact(3)
@@ -166,15 +187,15 @@ impl Actors {
         .collect();
         let shader = load_material(
             ShaderSource::Glsl {
-                vertex: r#"#version 100
+                vertex: r#"#version 120
  attribute vec3 position;
  attribute vec4 normal;
  attribute vec2 texcoord;
  uniform mat4 Projection;
  uniform mat4 Model;
- varying highp vec3 P;
- varying highp vec3 N;
- varying lowp vec2 uv;
+ varying vec3 P;
+ varying vec3 N;
+ varying vec2 uv;
  void main(){P=position; N=normal.xyz;uv=texcoord;gl_Position=Projection*Model*vec4(P,1.0);}
  "#,
                 fragment: include_str!("skin.frag"),
@@ -296,7 +317,10 @@ impl Actors {
                 for &(index, u, v) in &section.corners {
                     let (mut x, mut n) = positions[index];
                     if let Some((target, rot)) = first {
-                        x = target + rot * (x - frame.grip) * 0.265;
+                        let forearm = rot * (x - frame.grip);
+                        // Extend only the sleeve past the near plane. Fingers stay fixed to the grip.
+                        let elbow = ((forearm.length() - 0.125) / 0.145).clamp(0., 1.);
+                        x = target + forearm * (0.265 + 0.085 * elbow * elbow);
                         n = rot * n;
                     }
                     mesh.vertices.push(vtx(x, vec2(u, v), WHITE, n, 0.));
