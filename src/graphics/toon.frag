@@ -14,6 +14,16 @@ uniform vec3 CamPos;
 uniform float HazeOn;
 uniform float Time;
 uniform sampler2D SunDepth;
+uniform sampler2D Cast;
+uniform float Deck;
+float silhouette(vec3 p) {
+    vec2 st=(p.xz+(p.y-Deck)*vec2(1.18,.84))/54.+.5;
+    vec2 du=vec2(.64, .42)/1536.;
+    float a=texture2D(Cast,st-du).r + texture2D(Cast,st+du).r;
+    vec2 dv=vec2(-du.y,du.x);
+    float b=texture2D(Cast,st-dv).r + texture2D(Cast,st+dv).r;
+    return (a+b)*.25;
+}
 uniform float FireRadius;
 float sunlight(vec3 p){
  vec2 st=(p.xz+p.y*vec2(1.18,.84))/64.+.5;
@@ -81,6 +91,11 @@ void main(){
        }
     }
     float sun=sunlight(p);
+    if(abs(p.y-Deck)<.16 && n.y>.7) {
+        float occlusion=silhouette(p);
+        c*=1.-.26*occlusion;
+        sun*=1.-occlusion;
+    }
     float facing=mode<2.5?1.:smoothstep(-.08,.54,dot(n,normalize(vec3(-1.18,1.,-.84))));
     c*=mix(vec3(.52,.63,.75),vec3(1.31,1.15,.93),sun*facing);
     vec2 folded=vec2(min(xy.x,xy.y),max(xy.x,xy.y));

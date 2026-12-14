@@ -9,12 +9,45 @@ type Surface = (String, Vec<Point>, Vec<Corner>);
 type Clip = (Vec<String>, Vec<Vec<Quat>>);
 type Skeleton = Vec<(Quat, Vec3)>;
 
+// Index UV seams once when loading a model. The shadow and colour passes
+// can then share exactly the same skinned positions, even across multiple
+// players wearing the same outfit.
+struct Section {
+    corners: Vec<Corner>,
+    indices: Vec<u16>,
+}
+fn sections(faces: &[Corner]) -> Vec<Section> {
+    faces
+        .chunks(4950)
+        .map(|chunk| {
+            let mut corners = Vec::new();
+            let mut ids = HashMap::new();
+            let mut indices = Vec::with_capacity(chunk.len());
+            for &(index, u, v) in chunk {
+                let key = (index, u.to_bits(), v.to_bits());
+                let id = *ids.entry(key).or_insert_with(|| {
+                    let id = corners.len() as u16;
+                    corners.push((index, u, v));
+                    id
+                });
+                indices.push(id);
+            }
+            Section { corners, indices }
+        })
+        .collect()
+}
 struct Part {
     texture: Texture2D,
     points: Vec<Point>,
-    faces: Vec<Corner>,
-    arm: Vec<Corner>,
-    deformed: Vec<(Vec3, Vec3)>,
+    faces: Vec<Section>,
+    arm: Vec<Section>,
+}
+#[derive(Default)]
+struct SkinFrame {
+    points: Vec<Vec<(Vec3, Vec3)>>,
+    grip: Vec3,
+    // Maps a world-oriented forearm to the camera-space first-person hand.
+    arm_alignment: Quat,
 }
 struct Actor {
     joints: Vec<Joint>,
@@ -29,6 +62,7 @@ pub(super) struct Actors {
     clips: Vec<Clip>,
     shader: Material,
     scratch: Mesh,
+    frames: HashMap<u32, SkinFrame>,
 }
 
 fn skin(name: &str) -> &'static [u8] {
@@ -85,7 +119,7 @@ impl Actors {
             for (name, points, faces) in surfaces {
                 let texture = Texture2D::from_file_with_format(skin(&name), Some(ImageFormat::Png));
                 texture.set_filter(FilterMode::Linear);
-                let arm = faces
+                let arm: Vec<_> = faces
                     .chunks_exact(3)
                     .filter(|tri| {
                         tri.iter().all(|&(i, _, _)| {
@@ -96,13 +130,11 @@ impl Actors {
                     .flatten()
                     .copied()
                     .collect();
-                let deformed = vec![(Vec3::ZERO, Vec3::ZERO); points.len()];
                 parts.push(Part {
                     points,
-                    faces,
+                    faces: sections(&faces),
                     texture,
-                    arm,
-                    deformed,
+                    arm: sections(&arm),
                 });
             }
             let tracks = clips
@@ -161,6 +193,7 @@ impl Actors {
             clips,
             shader,
             scratch: blank(),
+            frames: HashMap::new(),
         }
     }
 
@@ -169,23 +202,19 @@ impl Actors {
         self.shader.set_uniform("FireRadius", KEEP_RADIUS - 1.24);
     }
 
-    fn draw(
-        &mut self,
-        p: &Hero,
-        anim: &AnimState,
-        t: f32,
-        eye: Vec3,
-        first: Option<(Vec3, Quat)>,
-    ) -> Vec3 {
-        let actor = &mut self.models[p.skin.min(3)];
+    pub(super) fn retain(&mut self, world: &World) {
+        self.frames.retain(|id, _| world.get(*id).is_some());
+    }
+
+    fn prepare(&mut self, p: &Hero, anim: &AnimState, t: f32) -> Vec3 {
+        let actor = &self.models[p.skin.min(3)];
         let pose = actor.pose(&self.clips, p, anim, t);
+        let frame = self.frames.entry(p.id).or_default();
+        frame.points.resize_with(actor.parts.len(), Vec::new);
         let mut floor = f32::INFINITY;
-        for part in &mut actor.parts {
-            if first.is_some() && part.arm.is_empty() {
-                continue;
-            }
-            for ((point, normal, ids, weights), dest) in part.points.iter().zip(&mut part.deformed)
-            {
+        for (part, positions) in actor.parts.iter().zip(&mut frame.points) {
+            positions.resize(part.points.len(), (Vec3::ZERO, Vec3::ZERO));
+            for ((point, normal, ids, weights), dest) in part.points.iter().zip(positions) {
                 let mut pos = Vec3::ZERO;
                 let mut n = Vec3::ZERO;
                 for (&i, &w) in ids.iter().zip(weights) {
@@ -202,49 +231,69 @@ impl Actors {
         }
         let wrist = pose[actor.hand].1;
         let grip = wrist.lerp(pose[actor.knuckle].1, 0.8);
-        let (origin, rot, scale) = if let Some((anchor, turn)) = first {
-            // Bring the posed forearm into camera space without detaching its fingers.
-            let axis = (wrist - pose[actor.elbow].1).normalize();
-            let align = Quat::from_rotation_arc(axis, vec3(-0.18, 0.34, -0.93).normalize());
-            let rot = turn * align;
-            (eye + (anchor - eye) * 0.21 - rot * grip * 0.265, rot, 0.265)
-        } else {
-            let lift =
-                (-floor).clamp(-0.18, 0.18) * (1. - anim.air_blend) - anim.land_squash - p.low;
-            (p.pos + Y * lift, Quat::from_rotation_y(-p.yaw), 1.)
-        };
+        let root = Quat::from_rotation_y(-p.yaw);
+        let lift = (-floor).clamp(-0.18, 0.18) * (1. - anim.air_blend) - anim.land_squash - p.low;
+        let origin = p.pos + Y * lift;
+        frame.grip = origin + root * grip;
+        let axis = (wrist - pose[actor.elbow].1).normalize();
+        frame.arm_alignment =
+            Quat::from_rotation_arc(axis, vec3(-0.18, 0.34, -0.93).normalize()) * root.inverse();
+        for positions in &mut frame.points {
+            for (x, n) in positions {
+                *x = origin + root * *x;
+                *n = root * *n;
+            }
+        }
+        let at = frame.grip;
+        self.submit(p, None, true);
+        at
+    }
+
+    fn submit(&mut self, p: &Hero, first: Option<(Vec3, Quat)>, casting: bool) {
+        let actor = &self.models[p.skin.min(3)];
+        let frame = &self.frames[&p.id];
+        let mesh = &mut self.scratch;
+        for (part, positions) in actor.parts.iter().zip(&frame.points) {
+            let pieces = if first.is_some() {
+                &part.arm
+            } else {
+                &part.faces
+            };
+            mesh.texture = if casting {
+                None
+            } else {
+                Some(part.texture.clone())
+            };
+            for section in pieces {
+                mesh.vertices.clear();
+                mesh.indices.clear();
+                mesh.indices.extend_from_slice(&section.indices);
+                for &(index, u, v) in &section.corners {
+                    let (mut x, mut n) = positions[index];
+                    if let Some((target, rot)) = first {
+                        x = target + rot * (x - frame.grip) * 0.265;
+                        n = rot * n;
+                    }
+                    mesh.vertices.push(vtx(x, vec2(u, v), WHITE, n, 0.));
+                }
+                draw_mesh(mesh);
+            }
+        }
+    }
+    fn draw(&mut self, p: &Hero, eye: Vec3, first: Option<(Vec3, Quat)>) -> Vec3 {
+        let frame = &self.frames[&p.id];
+        let first =
+            first.map(|(anchor, turn)| (eye + (anchor - eye) * 0.21, turn * frame.arm_alignment));
+        let grip = frame.grip;
         self.shader.set_uniform("Eye", eye);
         self.shader
             .set_uniform("Metal", [0.84f32, 0.16, 0.58, 0.05][p.skin.min(3)]);
         self.shader
             .set_uniform("Hit", pulse(0.5 - p.flash, 0.028, 0.135) * 0.23);
         gl_use_material(&self.shader);
-        let mesh = &mut self.scratch;
-        for part in &mut actor.parts {
-            let faces = if first.is_some() {
-                &part.arm
-            } else {
-                &part.faces
-            };
-            mesh.texture = Some(part.texture.clone());
-            // Transform each skinned vertex once, then expand the UV seams.
-            for (x, n) in &mut part.deformed {
-                *x = origin + rot * *x * scale;
-                *n = rot * *n;
-            }
-            for chunk in faces.chunks(4950) {
-                mesh.vertices.clear();
-                mesh.indices.clear();
-                for &(index, u, v) in chunk {
-                    let (x, n) = part.deformed[index];
-                    mesh.indices.push(mesh.vertices.len() as u16);
-                    mesh.vertices.push(vtx(x, vec2(u, v), WHITE, n, 0.));
-                }
-                draw_mesh(mesh);
-            }
-        }
+        self.submit(p, first, false);
         gl_use_default_material();
-        origin + rot * grip * scale
+        grip
     }
 }
 
@@ -389,9 +438,16 @@ impl Actor {
 }
 
 impl Graphics {
-    pub(super) fn draw_actor(&mut self, p: &Hero, a: &AnimState, t: f32, eye: Vec3) {
-        let at = self.actors.draw(p, a, t, eye, None);
+    pub(super) fn cast_actor(&mut self, p: &Hero, a: &AnimState, t: f32) {
+        let at = self.actors.prepare(p, a, t);
+        self.equipped(p, at);
+    }
+    pub(super) fn draw_actor(&mut self, p: &Hero, t: f32, eye: Vec3) {
+        let at = self.actors.draw(p, eye, None);
         self.toon.begin(eye, t, true);
+        self.equipped(p, at);
+    }
+    fn equipped(&mut self, p: &Hero, at: Vec3) {
         let item = equipment(p);
         let swing = (PI * p.attack / 0.22).sin();
         let rot = Quat::from_rotation_y(-p.yaw)
@@ -437,7 +493,7 @@ impl Graphics {
                 0.18 + 1.18 * swing
             })
             * Quat::from_rotation_x(-0.32 - swing * 0.93);
-        self.actors.draw(p, &anim, t, eye, Some((arm_anchor, turn)));
+        self.actors.draw(p, eye, Some((arm_anchor, turn)));
         self.toon.begin(eye, t, true);
         self.weapon(
             anchor,

@@ -54,10 +54,12 @@ impl Toon {
                     "Oak".into(),
                     "Paving".into(),
                     "SunDepth".into(),
+                    "Cast".into(),
                 ],
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
                     UniformDesc::new("FireRadius", UniformType::Float1),
+                    UniformDesc::new("Deck", UniformType::Float1),
                     UniformDesc::new("CamPos", UniformType::Float3),
                     UniformDesc::new("HazeOn", UniformType::Float1),
                 ],
@@ -88,6 +90,13 @@ impl Toon {
             m.set_texture("SunDepth", texture.clone());
         }
         self.shadow = Some(texture);
+    }
+
+    pub(super) fn silhouettes(&self, mask: Texture2D, deck: f32) {
+        if let Some(m) = &self.mat {
+            m.set_texture("Cast", mask);
+            m.set_uniform("Deck", deck);
+        }
     }
 
     pub(super) fn begin(&self, cam_pos: Vec3, time: f32, haze: bool) {

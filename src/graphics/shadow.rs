@@ -44,6 +44,58 @@ pub(super) fn bake(world: &[StaticBatch]) -> Texture2D {
     map.set_filter(FilterMode::Nearest);
     map
 }
+// A separate orthographic coverage pass lets the floor receive animated
+// silhouettes, including the player's full body when the camera draws only
+// their hand. Overlapping faces write the same mask instead of darkening it
+// repeatedly. The deck under the player becomes the receiver on the sky trail.
+pub(super) struct Moving {
+    target: RenderTarget,
+    shader: Material,
+}
+impl Moving {
+    pub(super) fn new() -> Self {
+        let target = render_target(1536, 1536);
+        target.texture.set_filter(FilterMode::Linear);
+        let shader = load_material(
+            ShaderSource::Glsl {
+                vertex: r#"#version 100
+            attribute vec3 position;
+            uniform float Deck;
+            void main() {
+                vec2 ground = position.xz + (position.y - Deck) * vec2(1.18, .84);
+                gl_Position = vec4(ground / 27., 0., 1.);
+            }"#,
+                fragment: r#"#version 100
+            #ifdef GL_ES
+            precision mediump float;
+            #endif
+            void main() { gl_FragColor = vec4(1.); }"#,
+            },
+            MaterialParams {
+                uniforms: vec![UniformDesc::new("Deck", UniformType::Float1)],
+                ..Default::default()
+            },
+        )
+        .expect("Character shadow pass");
+        Self { target, shader }
+    }
+    pub(super) fn texture(&self) -> Texture2D {
+        self.target.texture.clone()
+    }
+    pub(super) fn begin(&self, deck: f32) {
+        set_camera(&Camera2D {
+            render_target: Some(self.target.clone()),
+            ..Default::default()
+        });
+        clear_background(BLACK);
+        self.shader.set_uniform("Deck", deck);
+        gl_use_material(&self.shader);
+    }
+    pub(super) fn end(&self) {
+        gl_use_default_material();
+        set_default_camera();
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

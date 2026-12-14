@@ -163,6 +163,7 @@ pub struct Graphics{
  static_world:Vec<StaticBatch>,
  sky:sky::Sky,
  toon:toon::Toon,
+ shadows:shadow::Moving,
  floor:Mesh,
  anims:HashMap<u32,AnimState>,
  last_time:f32,
@@ -208,7 +209,7 @@ impl Graphics{
  let mut s=Self{
  #[cfg(skinned)]
  actors:motion::Actors::new(),
- parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,toon,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
+ parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,toon,shadows:shadow::Moving::new(),floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
  s.terrain();s.flush_static();
  let sun=shadow::bake(&s.static_world);
  #[cfg(skinned)]
@@ -500,6 +501,28 @@ impl Graphics{
  cam.position=eye+arm;cam.position.y=cam.position.y.max(0.32);
  cam.target=if view==1{eye-Y*0.52+f*if me.weapon()==2{9.}else{3.}}else{eye-Y*0.38};
  }
+ let dt=if self.last_time>0.{(time-self.last_time).clamp(0.0005,0.05)}else{1./60.};
+ self.last_time=time;
+ let visible=|p:&&Hero|p.course.is_some()==me.course.is_some() &&
+     (p.id==me.id || if me.enemy==0{p.enemy==0}else{p.id==me.enemy});
+ self.anims.retain(|id,_|w.get(*id).is_some());
+ #[cfg(skinned)]
+ self.actors.retain(w);
+ let deck=me.floor_height();
+ self.shadows.begin(deck);
+ self.begin_batches();
+ for p in w.p.iter().filter(visible){
+  let mut anim=self.anims.remove(&p.id).unwrap_or_default();
+  let mut local=p.clone();
+  local.pos.y-=p.floor_height();
+  anim.step(&local,dt);
+  #[cfg(skinned)] self.cast_actor(p,&anim,time);
+  #[cfg(not(skinned))] self.hero(p,&anim,time,p.id==me.id);
+  self.anims.insert(p.id,anim);
+ }
+ for m in &self.batches[..self.active_batches]{if !m.indices.is_empty(){draw_mesh(m)}}
+ self.shadows.end();
+ self.toon.silhouettes(self.shadows.texture(),deck);
  self.sky.draw(&cam,time);
  set_camera(&cam);
  self.toon.begin(cam.position,time,true);
@@ -521,37 +544,20 @@ impl Graphics{
   static_drawn+=1;
  }
  self.begin_batches();
- let dt=if self.last_time>0.{(time-self.last_time).clamp(0.0005,0.05)}else{1./60.};
- self.last_time=time;
  self.braziers(time);
  if let Some(i)=me.course{self.trail(i,time)}
- self.anims.retain(|id,_|w.p.iter().any(|p|p.id==*id));
- for p in &w.p{
-  if p.course.is_some()!=me.course.is_some(){continue}
-  if p.id!=me.id&&if me.enemy==0{p.enemy!=0}else{p.id!=me.enemy}{continue}
-  let mut anim=self.anims.remove(&p.id).unwrap_or_default();
-  let mut local=p.clone();
-  local.pos.y-=p.floor_height();
-  anim.step(&local,dt);
-  if p.course.is_some(){
-     if local.pos.y>=0.{self.soft_shadow(vec3(p.pos.x,p.floor_height()+0.01,p.pos.z),0.35,0.29,0.3)}
-  }else{
-  let shadow_scale=(1.-p.pos.y*0.14).clamp(0.45,1.);
-  let shadow_alpha=(0.53-p.pos.y*0.10).clamp(0.12,0.53);
-  let base=vec3(p.pos.x,0.013,p.pos.z);
-  for i in 1..=5 {
-      let t=i as f32/5.;
-      self.soft_shadow(base+vec3(1.18,0.,0.84)*(p.pos.y+t*1.52),0.46*shadow_scale,0.49*shadow_scale,shadow_alpha*0.73);
-  }
-  self.soft_shadow(vec3(p.pos.x,0.012,p.pos.z),0.56*shadow_scale,0.44*shadow_scale,shadow_alpha);
+ for p in w.p.iter().filter(visible){
+  let height=p.pos.y-p.floor_height();
+  if height > -0.01 && height < 1.5 {
+     self.soft_shadow(vec3(p.pos.x,p.floor_height()+0.012,p.pos.z),0.5,0.38,0.48*(1.-height/1.5));
   }
   if p.id!=me.id||(view!=0&&cam.position.distance(eye)>1.05){
-    #[cfg(not(skinned))]
-    self.hero(p,&anim,time,p.id==me.id);
-    #[cfg(skinned)]
-    self.draw_actor(p,&anim,time,cam.position);
+    #[cfg(not(skinned))] {
+      let anim=self.anims[&p.id];
+      self.hero(p,&anim,time,p.id==me.id);
+    }
+    #[cfg(skinned)] self.draw_actor(p,time,cam.position);
   }
-  self.anims.insert(p.id,anim);
   if let Some((o,_,item,_))=p.drop{self.weapon(o+Y*(0.25+0.07*(time*3.).sin()),Quat::from_rotation_y(time),item,0.,0.55)}
  }
  for b in &w.arrows{if b.owner==me.id||b.target==me.id{
