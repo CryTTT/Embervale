@@ -80,7 +80,8 @@ fn input(mut state:NonSendMut<Client>){
  }else if relocated && me.enemy==0{
      s.controls.yaw=me.id as f32*2.4+std::f32::consts::PI;s.controls.pitch=-0.06;
  }
- s.panel=if s.prev_enemy==u32::MAX && s.hosting_room(){Panel::Share}else{Panel::None};
+ s.panel=if me.enemy==0 && me.result==0 && s.host.as_ref().is_some_and(net::Host::is_online)
+     &&s.prev_enemy==u32::MAX {Panel::Share}else{Panel::None};
  s.mode=if me.enemy!=0{me.mode}else{s.mode};s.mouse.reset();s.acc=0.;s.fov=0.;s.last_w=-1.;s.local_swing=0.;
  }
  if me.result!=0{s.panel=Panel::None}
@@ -258,11 +259,11 @@ fn render(mut state:NonSendMut<Client>){
  }
  u.text("Applies to practice and games you host. Online, the host decides.",360.,310.,16.,0xbcae98,false);
  u.rect(360.,327.,560.,1.,0x6b5946);
- let rows=[("Move and aim","WASD and mouse"),("Mouse sensitivity","- / +"),("Sprint / sneak",if s.settings.view().sprint_j{"J, Ctrl or double W / Shift"}else{"Ctrl or double W / Shift"}),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","3 then right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players","F / P"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
+ let rows=[("Move and aim","WASD and mouse"),("Mouse sensitivity","- / +"),("Sprint / sneak",if s.settings.view().sprint_j{"J, Ctrl or double W / Shift"}else{"Ctrl or double W / Shift"}),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","3 then right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players / invite","F / P / I"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
  for (i,(a,b)) in rows.iter().enumerate(){let y=344.+i as f32*20.;u.text(a,366.,y,17.,CREAM,false);u.text(b,638.,y,17.,0xd2bd9b,false)}
  if u.button("Back",530.,640.,220.,44.,true){s.home()}
  }else if before==Panel::Wait{
-     s.ui.label(if s.hosting_room(){"Opening internet room…"}else{"Connecting…"},640.,340.,47.,GOLD);
+     s.ui.label(if s.host.as_ref().is_some_and(net::Host::is_online){"Opening internet room…"}else{"Connecting…"},640.,340.,47.,GOLD);
      s.ui.label("Esc to cancel",640.,401.,25.,CREAM)
  }else if before==Panel::Connect{s.join_panel()}
  else if before==Panel::Lan{s.lan_panel()}
@@ -314,7 +315,7 @@ fn render(mut state:NonSendMut<Client>){
  u.frame(274.,650.,732.,43.,NIGHT,0x536c8e);
  u.frame(469.,28.,342.,43.,NIGHT,GOLD);
  u.label(if me.course.is_some(){"G   Plaza      C   Checkpoint"}else{"G   Sky Trail   /   120 jumps"},640.,50.,22.,GOLD);
- u.label(if me.course.is_some(){"Ctrl + W   Sprint      Space   Jump      Follow the arrows to gold gates"}else if s.net.is_some(){"F   Challenge     P   Players     T   Chat     V   Camera     Esc   Menu"}else{"WASD   Move     Space   Jump     V   Camera     Esc   Menu"},640.,671.,23.,CREAM);
+ u.label(if me.course.is_some(){"Ctrl + W   Sprint      Space   Jump      Follow the arrows to gold gates"}else if s.net.is_some(){"F   Duel     P   Players     T   Chat     I   Invite     V   Camera     Esc   Menu"}else{"WASD   Move     Space   Jump     V   Camera     Esc   Menu"},640.,671.,23.,CREAM);
  }else{
  u.duel_hud(&me,s.visible.get(me.enemy),s.controls.slot);
  }

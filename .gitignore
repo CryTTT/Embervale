@@ -3,6 +3,8 @@
 *.exe
 *.dll
 network-test.txt
+internet-test.txt
+online-test.txt
 test-*.png
 *.tmp
 .env*

@@ -48,53 +48,81 @@ The red bars show your health at the lower left and the opponent's at the top. E
 
 The results compare both players' damage, clean hits, longest combo and equipment-specific actions. A partial follow-up can increase total damage without adding a new combo hit. Embervale uses original characters, arenas and balance. A local control match cannot reproduce a remote server's latency or combat plugins.
 
-### Multiplayer and Sky Trail
+### Play together over the internet
 
-Choose **Host server** to open a plaza. Friends choose **Join server** and enter the reachable host address. The default port is TCP 39815. Enter 127.0.0.1 on a second copy on the same PC. A private LAN address works within that network or a connected private network. Guests use unverified display names and plain TCP chat. Use a trusted network. There is no hosted public service.
+Everyone should use the same version. Download the release ZIP, extract it, and start **Embervale.exe**. Both players need an internet connection that can reach the room relays. The host does not need to configure a router or share an IP address.
 
-In the plaza press **M** to choose a mode, **R** to queue or cancel, **F** to challenge someone nearby, or **P** to pick a player. **Y** accepts and **N** declines. Both players must accept a rematch. Chat works in the plaza and duels. Esc pauses solo practice. Online matches keep running. A dedicated host can run `Embervale.exe --server`, optionally with `--classic-kb`.
+1. The host opens **Host online** from the main menu. Leave Embervale open while friends are playing.
+2. Copy the private invite from the room screen. Send it directly to each friend you trust.
+3. Friends choose **Join online**, press **Paste invite** or Ctrl+V, then choose **Connect**. They can paste the code into the field if clipboard access is unavailable.
+4. After everyone appears in the plaza, press **T** to chat, **P** to see players or **F** to challenge the nearest player. Press **R** to queue for the selected duel. A player must accept a direct challenge with **Y**.
 
-Choose **Sky Trail** or press **G** in the lobby. Follow the arrows through 120 jumps with a checkpoint every ten. **C** returns to a checkpoint or restarts after the finish. Falling keeps your queue. Joining a match or returning to the plaza with **G** clears your run.
+Anyone who has the private invite can join the room while its host is running the game. Keep the invite private. Up to 16 players can be in a room. Closing the host game ends the room, and its next invite is different. Embervale has no account system or permanent public lobby. Network play requires the game to reach the public Iroh relay service. Connection speed and availability depend on each player's internet and that service. The game tests direct peer connections first and relays traffic when needed. The connection status and round-trip time are shown in the plaza.
 
-## Build and verify
+### LAN or direct address
 
-Use a Windows Rust toolchain with a system linker and the required Windows libraries. For the detailed characters, bake the local assets first as described below. From a configured PowerShell session run the packaging script.
+Choose **LAN** from the main menu to host an unlisted local server or enter its address. Embervale uses TCP port 39815 by default. The address 127.0.0.1 works for a second copy on the same computer. A private LAN address works on the same network. To host a public direct TCP server, allow inbound TCP port 39815 on the host firewall and router, then share the public address and port. Windows may ask permission the first time a host opens its server. Only allow the game on a network you trust. Direct LAN chat is not encrypted. For internet play between friends, the invite flow avoids manual port forwarding.
 
-```powershell
+### Sky Trail
+
+Choose **Sky Trail** or press **G** in the lobby. Follow the arrows through 120 jumps with a checkpoint every ten. **C** returns you to the latest checkpoint or restarts after the finish. Falling keeps your queue. Joining a match or pressing **G** to return to the plaza ends your run.
+
+## Build the game from source
+
+### Play from the GitHub release
+
+Use the **Windows x64 ZIP** under [Releases](https://github.com/CryTTT/Embervale/releases/latest). GitHub's **Code → Download ZIP** is only the game source. The Windows game is included in a separate release asset. Extract the download before launching it. The release includes the full character rigs and animation clips, icon, fonts, textures and sky as part of the game. A Rust toolchain, Blender and Mixamo files are not required to play.
+
+### Build from source
+
+The game targets Windows x64. Install the Rust toolchain version 1.91 or later, Visual Studio C++ build tools or an equivalent Windows linker, and the native Windows audio development libraries required by CPAL. Run all commands from the native game directory. To recreate the detailed character build, obtain the local Mixamo assets and bake the character pack as described below. Players can use the GitHub release without obtaining these build assets.
+
+From a Windows PowerShell with the toolchain and required native libraries configured, run the packaging script.
+
+~~~powershell
 .\Publish-Game.ps1 -Destination .\dist -LocalProfile
-```
+~~~
 
-The script requires the detailed character pack. It runs release tests, stages the game, checks both host profiles on loopback and verifies the installed binary hash. It keeps the prior executable under `target/package-check`. Omit `-LocalProfile` for default screenshots. If the output device is unavailable the game can still run silently.
+The script requires the detailed local character pack. It runs release tests and stages the game before replacing the destination copy. It tests both LAN combat profiles and hashes the resulting executable. LocalProfile adds a camera-profile check.
 
-Individual diagnostics are `--smoke`, `--test-profile`, `--network-test`, `--audio-test`, and `--benchmark`. Run them in a writable directory. The benchmark records gameplay frame times in `bench-report.txt`. `--capture-demo` writes a scripted 15-second 1280×720 RGBA recording at 30 fps and a stereo WAV track. Allow 1.7 GB for the intermediate recording. Run `.\Build-Models.ps1` with Sculta on PATH to regenerate the original prop models.
+To check an internet invite, relay connection and full online duel before you package, add the PowerShell switch **-Internet**. That test disables direct network paths and checks the private invite, plaza chat, match challenge, sword contact, final score, rematch and disconnect. The public relay must be reachable. The resulting test does not create a public room or publish an invite. The script saves its screenshots and verification files under target/package-check. Windows releases bundle the skinned asset pack, so the packaged release script checks embedded assets. If the output audio device is unavailable, the game still runs silently.
 
-## Collaboration
+Individual diagnostics are **--smoke**, **--test-profile**, **--network-test**, **--online-test**, **--internet-test**, **--audio-test** and **--benchmark**. Run them in a writable directory. **--internet-test** verifies real Iroh relaying with direct paths disabled. **--online-test** also permits direct connections. The benchmark records gameplay frame times in **bench-report.txt**. **--capture-demo** writes a scripted 15 second, 1280 by 720 recording at 30 fps and a stereo WAV track. Allow about 1.7 GB for its intermediate recording. Build-Models.ps1 requires Sculta on PATH to regenerate the original prop models.
 
-Codex maintains gameplay, networking, server simulation, movement, input, matchmaking, and engine integration on main. Gemini develops graphics, animation, terrain, lighting and assets in the separate gemini/graphics worktree. Keep renderer changes in src/graphics.rs, dedicated graphics modules, models/ and assets/. Coordinate changes to shared types, module registration, dependency files or build scripts before editing. Codex integrates reviewed milestones into main. Never force-push.
 
-The renderer receives an interpolated Hero. Position uses Y up. Gait accumulates from horizontal travel in radians. A blocked axis stops contributing to movement. Use matching client and server builds. The live menu draws the same models as the arena. See [COLLABORATION.md](COLLABORATION.md) for the local mailbox.
 
-## The forest keep
+Iroh encrypts peer traffic end to end. The game host still runs the simulation and can read plaza chat. Internet connections first attempt a direct path. This can reveal your public IP address to other room participants. If traffic travels through an Iroh relay, that relay can observe connection metadata such as participant IP addresses, connection times and data volume. The game does not send voice chat. Player names are unverified and this game does not provide moderation. Share private invites only with people you trust, and avoid posting personal information in chat. See [Iroh privacy details](https://docs.iroh.computer/deployment/security-privacy) and [Iroh relay service information](https://www.iroh.computer/blog/v1).
 
-The courtyard is modeled in Rust. Materials use [Stone Floor](https://polyhaven.com/a/stone_floor), [Mossy Stone Wall](https://polyhaven.com/a/mossy_stone_wall) and [Medieval Wood](https://polyhaven.com/a/medieval_wood). The horizon combines [Alps Field](https://polyhaven.com/a/alps_field) and [Kloppenheim 06 Pure Sky](https://polyhaven.com/a/kloppenheim_06_puresky). These environment assets are from [Poly Haven](https://polyhaven.com/license).
+## How it works
 
-## Full character build
+The game uses Rust and Bevy for its simulation and player entities, Macroquad and miniquad for the window and rendering, and Blender-baked glTF character rigs for the release actors. Solo practice and each host run the same 120 Hz combat simulation. An online host makes the official decisions about movement, hits, items, damage, match state and rematches, then streams the world to connected players. Participants send controls rather than positions. A room allows up to 16 players and rejects more than 320 control packets per second from one client. The guest applies remote snapshots for smooth display.
 
-The packaged Windows game contains four skinned actors and ten animation clips. Look for **Paladin** in the menu to identify this version. The first-person rig uses the selected model's hand and forearm. Character skinning runs in the Rust renderer. Multiplayer movement, hits and collision remain authoritative on the host.
+The invite is a private room code. It contains an endpoint key, a relay choice and an independent random room secret. The online transport uses encrypted QUIC. The invite expires when its room closes. A separate optional LAN mode uses TCP port 39815. The release is Windows x64.
 
-To rebuild locally, obtain the FBXs from [Mixamo](https://www.mixamo.com/). Use FBX Binary at 30 fps without keyframe reduction. Keep the FBXs and generated rigs directory local. The build embeds them, so players can launch the executable directly.
+## Environment and character credits
+
+The original courtyard is modeled in Rust. Environment textures use [Stone Floor](https://polyhaven.com/a/stone_floor), [Mossy Stone Wall](https://polyhaven.com/a/mossy_stone_wall), [Medieval Wood](https://polyhaven.com/a/medieval_wood), [Alps Field](https://polyhaven.com/a/alps_field) and [Kloppenheim 06 Pure Sky](https://polyhaven.com/a/kloppenheim_06_puresky), available under the [Poly Haven CC0 license](https://polyhaven.com/license).
+
+The game uses Mixamo characters and animation clips. Adobe's [Mixamo FAQ](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html) describes permitted use in personal, commercial and nonprofit projects. Keep the asset downloads for your own build. Font attributions and Rust dependency licenses are included in the Windows ZIP under Licenses. The repository's root assets include the font license files.
+
+## Build the full character pack
+
+A checkout without local rig files can still compile, but it uses the procedural fallback characters. The released ZIP includes four skinned actors and ten animation clips, already baked into its executable. The GitHub source archive omits Mixamo character files and the locally generated rig pack. This keeps these asset downloads out of the repository.
+
+Obtain FBXs from [Mixamo](https://www.mixamo.com/) using an Adobe ID. Their downloads are free. Use FBX Binary at 30 fps without keyframe reduction. Keep the FBXs and generated rigs directory local. Players downloading the game do not need to install Blender or Mixamo.
 
 * Use the five Default Character motion-only downloads listed below.
-* Export Sword And Shield Slash with skin on Paladin J Nordstrom, Erika Archer, Vanguard By T. Choonyung and Ninja, in that order. Name them `Sword And Shield Slash (1).fbx` through `Sword And Shield Slash (4).fbx`.
+* Export Sword And Shield Slash with skin on Paladin J Nordstrom, Erika Archer, Vanguard By T. Choonyung and Ninja, in that order. Name them Sword And Shield Slash (1).fbx through Sword And Shield Slash (4).fbx.
 * On Ninja, download Sword And Shield Idle (76 intervals), Left Strafe (20), Right Strafe (20), Running Backward (19) and Standing Aim Overdraw (113) without skin. Keep the original filenames.
-* Run the following in a configured build shell. Blender writes the character pack to `rigs/`. The FBXs remain outside the game folder.
+* Run the following in a configured build shell. Blender writes the character pack to rigs/. The FBXs remain outside the game folder.
 
-```powershell
+~~~
+powershell
 & "$env:LOCALAPPDATA/Programs/Blender/blender-4.5.9-windows-x64/blender.exe" -b --factory-startup --python-exit-code 1 -P bake_rigs.py -- "$env:USERPROFILE/Downloads"
 $env:EMBER_REQUIRE_SKINS="1"
 cargo test --release --locked
 cargo build --release --locked
-```
+~~~
 
 ## Legacy fallback for checkouts without local assets
 

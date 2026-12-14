@@ -8,7 +8,7 @@ fn ctrl(key: K) -> bool {
 }
 impl Client {
     pub(super) fn hosting_room(&self) -> bool {
-        self.host.as_ref().is_some_and(|h| h.code.is_some())
+        self.host.as_ref().is_some_and(|h| h.invite().is_some())
     }
 
     pub(super) fn host_room(&mut self) {
@@ -36,7 +36,18 @@ impl Client {
         u.fade();
         u.frame(301., 146., 678., 428., NIGHT, GOLD);
         u.label("O N L I N E    /    H O S T", 640., 186., 17., GOLD);
-        u.label("Your room is open", 640., 240., 46., CREAM);
+        let ready = self.host.as_ref().and_then(net::Host::invite).is_some();
+        u.label(
+            if ready {
+                "Your room is open"
+            } else {
+                "Connecting to the online relay…"
+            },
+            640.,
+            240.,
+            40.,
+            CREAM,
+        );
         u.label(
             "Copy the invite and send it privately to your friends.",
             640.,
@@ -68,11 +79,15 @@ impl Client {
         );
         let status = if self.until > now {
             &self.toast
-        } else {
+        } else if ready {
             "Copy invite"
+        } else {
+            "Waiting for relay…"
         };
-        if u.button(status, 350., 474., 293., 56., true) || ctrl(K::C) {
+        if ready && (u.button(status, 350., 474., 293., 56., true) || ctrl(K::C)) {
             self.copy_room();
+        } else if !ready {
+            u.label(status, 496., 508., 20., GOLD);
         } else if u.button("Enter plaza", 659., 474., 267., 56., false) || is_key_pressed(K::Enter)
         {
             self.panel = Panel::None;

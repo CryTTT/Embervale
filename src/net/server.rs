@@ -17,6 +17,9 @@ pub struct Host {
 }
 
 impl Host {
+    pub fn is_online(&self) -> bool {
+        self.code.is_some()
+    }
     pub fn invite(&self) -> Option<String> {
         self.code.as_ref()?.lock().ok()?.clone()
     }
