@@ -10,3 +10,5 @@ test-*.png
 *.fbx
 /rigs/
 bench-report.txt
+test-duel.rgba
+test-duel.wav

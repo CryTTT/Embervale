@@ -1,5 +1,5 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
-mod settings;mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
+mod playtest;mod settings;mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
 use macroquad::prelude::*;
 use macroquad::camera::Camera;
 use bevy::prelude::{App,Plugin,Update,IntoSystemConfigs,NonSendMut,Commands,Entity,Component,Query};
@@ -13,12 +13,12 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
 struct Client{
  ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
- controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,double:bool,fov:f32,smoke:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,just_chat:bool,server_ip:String
+ controls:Input,full:bool,grab:bool,wait:u8,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,double:bool,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui::image(include_bytes!("../assets/keep/stone_floor.png")));
- Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,double:false,fov:0.,smoke:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
+ Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,wait:0,quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,double:false,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
@@ -26,7 +26,7 @@ impl Client{
  self.net=None;if let Some(h)=self.host.take(){let _=h.send(());}
  self.actual=World::default();self.visible=World::default();self.panel=Panel::Home;self.prev_enemy=u32::MAX;self.error.clear();self.controls=Input::default();self.until=0.;
  }
- fn solo(&mut self,duel:bool){self.home();self.actual.launch=self.settings.launch;self.actual.time=get_time() as f32;self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Practice(self.mode,self.settings.difficulty))}}
+ fn solo(&mut self,duel:bool){self.home();self.actual.launch=self.settings.launch;self.actual.time=if self.smoke{0.076}else{get_time() as f32};self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Practice(self.mode,self.settings.difficulty))}}
  fn online(&mut self,host:bool){
  self.home();
  if host{
@@ -56,6 +56,7 @@ impl Client{
 fn input(mut state:NonSendMut<Client>){
  let s=&mut *state;
  s.dt=if s.smoke{1./60.}else{get_frame_time().clamp(0.0001,0.1)};s.ui.resize();
+ if s.playtest{playtest::drive(s);return}
  if s.dragging && (!matches!(s.panel,Panel::Help|Panel::Pause)||is_key_pressed(K::Escape)) {
      s.dragging=false;
      if !s.smoke {s.settings.save()}
@@ -223,7 +224,7 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
 
 fn render(mut state:NonSendMut<Client>){
  let s=&mut *state;clear_background(color(0x77c7ed));
- let w=screen_width();let h=screen_height();let now=get_time();
+ let w=screen_width();let h=screen_height();let now=if s.smoke{s.smoke_frame as f64/60.}else{get_time()};
  if s.actual.get(s.id).is_none(){
  s.gfx.showcase(s.skin,s.mode,now as f32);
  let before=s.panel;
@@ -379,16 +380,24 @@ fn main(){
  let args:Vec<_>=std::env::args().collect();
  if args.iter().any(|v|v=="--network-test"){net::check();return}
  if args.iter().any(|v|v=="--server"){let (_,keep)=net::host(net::PORT,if args.iter().any(|v|v=="--classic-kb"){Launch::Classic}else{Launch::Low}).expect("Port unavailable");let _keep=keep;loop{std::thread::park()}}
- let smoke=args.iter().any(|v|v=="--smoke");
+ let capture=args.iter().any(|v|v=="--capture-demo");
+ let playtest=capture||args.iter().any(|v|v=="--benchmark");
+ let smoke=playtest||args.iter().any(|v|v=="--smoke");
  macroquad::Window::from_config(Conf{window_title:"Embervale".into(),window_width:1280,window_height:720,sample_count:4,window_resizable:true,..Default::default()},async move{
  let mut app=App::new();let mut client=Client::new();client.smoke=smoke;if !smoke{client.settings=settings::Settings::load()}
+ client.playtest=playtest;
+ let mut exercise=playtest.then(||playtest::Run::new(capture));
  app.insert_non_send_resource(client).add_plugins(Embervale);
  let mut frame=0;
  loop{
  app.update();
  let mut s=app.world_mut().non_send_resource_mut::<Client>();
  if s.quit{break}
- if smoke{
+ if let Some(run)=&mut exercise {
+     run.after_frame(&s);
+     s.smoke_frame+=1;
+     if s.smoke_frame>=playtest::FRAMES{break}
+ }else if smoke{
  if frame<4 {get_screen_data().export_png(&format!("test-hero{frame}.png"));s.skin=(s.skin+1)%4;}
  if frame==4{get_screen_data().export_png("test-menu.png");s.solo(true)}
  if frame==6{assert_eq!(s.view,0);get_screen_data().export_png("test-first.png");s.view=1;}

@@ -80,6 +80,18 @@ fn sample(id: usize, variant: usize) -> Vec<i16> {
         })
         .collect()
 }
+pub fn preview(events: &[(u32, usize)], frames: u32) {
+    let mut out = vec![0i16; (frames * RATE / 60) as usize];
+    for (i, &(frame, id)) in events.iter().enumerate() {
+        for (d, v) in out[(frame * RATE / 60) as usize..]
+            .iter_mut()
+            .zip(sample(id, i % VARIANTS))
+        {
+            *d = d.saturating_add(v);
+        }
+    }
+    std::fs::write("test-duel.wav", wav(&out)).unwrap();
+}
 pub fn cue(id: usize) {
     static SAMPLES: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
     static SEQ: AtomicUsize = AtomicUsize::new(0);
