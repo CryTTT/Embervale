@@ -215,6 +215,14 @@ impl Ui {
         if action("Quit", x + 154., 646., 93., 41., false) {
             event = 10
         }
+        self.text(
+            concat!("BUILD   ", env!("CARGO_PKG_VERSION")),
+            x + 270.,
+            667.,
+            15.,
+            0xc6b797,
+            false,
+        );
         if active {
             event
         } else {

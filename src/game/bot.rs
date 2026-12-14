@@ -117,6 +117,7 @@ pub(super) struct Brain {
     last_draw: f32,
     expected_draw: f32,
     approach_until: f32,
+    range_until: f32,
     last_hurt: f32,
     last_combo: u16,
     draw_goal: f32,
@@ -144,6 +145,7 @@ impl Brain {
             last_draw: 0.,
             expected_draw: 1.,
             approach_until: 0.,
+            range_until: 0.,
             last_hurt: 0.,
             last_combo: 0,
             draw_goal: 1.,
@@ -162,7 +164,7 @@ impl Brain {
         (self.seed >> 8) as f32 / 16777216.
     }
 
-    fn decide(&mut self, me: &Hero, target: &Hero, dt: f32) -> Input {
+    fn decide(&mut self, me: &Hero, target: &Hero, dt: f32, launch: Launch) -> Input {
         let tuning = self.level.tuning();
         let rookie = self.level == Difficulty::Rookie;
         let expert = matches!(self.level, Difficulty::Veteran | Difficulty::Pro);
@@ -196,13 +198,27 @@ impl Brain {
         // The release can fall between two observations when the shooter
         // immediately starts drawing again.
         let released = seen.draw + 0.09 < self.last_draw;
-        // A visible draw and release reveal the rival's cadence. Repeated short
-        // shots call for closing diagonally instead of a distant bow exchange.
+        // A visible draw and release reveal the rival's cadence. Unlike the
+        // human player, the bot observes these events on a delayed clock.
         if released {
             self.expected_draw = (self.last_draw + 0.018).clamp(0.15, 1.);
         }
         if expert && bow_threat && (seen.draw > 0.1 || released) {
             self.approach_until = t + 1.65;
+        }
+        // Do not keep charging a retreating archer. The longer air time on
+        // Classic also makes a direct charge through full shots a poor trade.
+        let retreat = velocity.xz().dot(off.xz() / dist) > 0.39 && seen.hurt == 0.;
+        if expert
+            && bow_threat
+            && seen.draw > 0.10
+            && dist > 6.6
+            && (retreat || (pro && launch == Launch::Classic) || self.expected_draw < 0.72)
+        {
+            self.range_until = t + 2.65;
+        }
+        if !bow_threat {
+            self.range_until = 0.;
         }
         // Against repeated low-power shots, trade from outside their
         // effective range. A full draw is faster and much harder to sidestep.
@@ -210,8 +226,8 @@ impl Brain {
             && me.mode == 0
             && bow_threat
             && t < self.approach_until
-            && self.expected_draw < 0.72
-            && dist > 6.2;
+            && t < self.range_until
+            && dist > 5.2;
         let rush = me.mode == 0 && t < self.approach_until && !counter;
         self.last_draw = seen.draw;
         if (t >= self.switch_at && t >= self.dodge_until) || (expert && incoming) {
@@ -479,7 +495,7 @@ impl World {
                 .brain
                 .take()
                 .unwrap_or_else(|| Box::new(Brain::new(self.p[i].level, self.p[i].id)));
-            let c = brain.decide(&self.p[i], &self.p[j], dt);
+            let c = brain.decide(&self.p[i], &self.p[j], dt, self.launch);
             self.p[i].brain = Some(brain);
             controls.push((self.p[i].id, c));
         }
@@ -500,6 +516,7 @@ mod tests {
         TrackClicks,
         ForwardClicks,
         FullBow,
+        KiteBow,
         QuickBow,
         BowDuel,
         Adaptive,
@@ -536,7 +553,7 @@ mod tests {
         w
     }
 
-    fn run(level: Difficulty, drill: Drill, seeds: u32) -> Stats {
+    fn run(level: Difficulty, drill: Drill, launch: Launch, seeds: u32) -> Stats {
         let mode = match drill {
             Drill::BowDuel => 1,
             Drill::FixedClicks | Drill::TrackClicks | Drill::ForwardClicks => 2,
@@ -545,6 +562,7 @@ mod tests {
         let mut stats = Stats::default();
         for seed in 1..=seeds {
             let mut w = spar(mode, level, seed);
+            w.launch = launch;
             let mut last = 0.;
             let mut last_sprint = false;
             let mut steps = 0.;
@@ -593,7 +611,11 @@ mod tests {
                         c.sprint = true;
                         c.hold = !c.attack && q.flash > 0.34;
                     }
-                    Drill::FullBow | Drill::QuickBow | Drill::BowDuel => {
+                    Drill::FullBow | Drill::QuickBow | Drill::BowDuel | Drill::KiteBow => {
+                        if matches!(drill, Drill::KiteBow) {
+                            c.z = -1.;
+                            c.x = if tick % 210 < 105 { 0.85 } else { -0.85 };
+                        }
                         c.slot = if mode == 1 { 0 } else { 1 };
                         let quick = matches!(drill, Drill::QuickBow);
                         c.hold = if quick {
@@ -694,6 +716,28 @@ mod tests {
     }
 
     #[test]
+    fn pro_against_spacing_drills() {
+        for launch in [Launch::Low, Launch::Classic] {
+            for drill in [
+                Drill::TrackClicks,
+                Drill::ForwardClicks,
+                Drill::QuickBow,
+                Drill::KiteBow,
+                Drill::FullBow,
+                Drill::BowDuel,
+                Drill::Adaptive,
+            ] {
+                let s = run(Difficulty::Pro, drill, launch, 16);
+                println!(
+                    "{launch:?} {drill:?}: {}W {}L {:+} HP in {:.1}s, combo {}, {} attacks landed",
+                    s.wins, s.losses, s.remaining, s.elapsed, s.combo, s.hits
+                );
+                assert!(s.wins >= 10, "Pro {launch:?} {drill:?}: {s:?}");
+            }
+        }
+    }
+
+    #[test]
     fn compare_practice_levels() {
         for difficulty in Difficulty::ALL {
             for drill in [
@@ -706,7 +750,7 @@ mod tests {
                 Drill::BowDuel,
                 Drill::Adaptive,
             ] {
-                let s = run(difficulty, drill, 8);
+                let s = run(difficulty, drill, Launch::Low, 8);
                 println!("{} {drill:?}: {}W {}L hp diff {}, {:.1}s, best combo {}, casts {}, guard {}, sprints {} / {} hits jumps {}",
                   difficulty.label(),s.wins,s.losses,s.remaining,s.elapsed,s.combo,s.casts,s.guards,s.sprint_hits,s.hits,s.jumps);
                 assert!(s.avg_distance.is_finite() && (s.hits > 0 || s.losses == 8));
