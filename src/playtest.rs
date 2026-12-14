@@ -60,10 +60,7 @@ pub fn drive(s: &mut Client) {
 pub struct Run {
     times: Vec<f32>,
     frames: Option<std::io::BufWriter<std::fs::File>>,
-    events: Vec<(u32, usize)>,
-    before: [i32; 2],
-    charge: f32,
-    swing: f32,
+    events: Vec<(u32, audio::Cue)>,
 }
 impl Run {
     pub fn new(record: bool) -> Self {
@@ -76,9 +73,6 @@ impl Run {
                 )
             }),
             events: Vec::new(),
-            before: [100; 2],
-            charge: 0.,
-            swing: 0.,
         }
     }
     pub fn after_frame(&mut self, s: &Client) {
@@ -92,25 +86,7 @@ impl Run {
                     file.write_all(row).unwrap();
                 }
             }
-            let p = &s.actual.p[0];
-            let q = &s.actual.p[1];
-            let event = if q.hp < self.before[1] {
-                Some(if q.blocking { 8 } else { 2 })
-            } else if p.hp < self.before[0] {
-                Some(if p.blocking { 8 } else { 7 })
-            } else if p.charge == 0. && self.charge > 0.15 {
-                Some(3)
-            } else if p.attack > self.swing && q.flash < 0.32 {
-                Some(1)
-            } else {
-                None
-            };
-            if let Some(id) = event {
-                self.events.push((n, id));
-            }
-            self.before = [p.hp, q.hp];
-            self.charge = p.charge;
-            self.swing = p.attack;
+            self.events.extend(s.audio_events.iter().map(|&c| (n, c)));
         } else if n > 60 {
             self.times.push(get_frame_time() * 1000.);
         }

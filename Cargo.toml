@@ -1,9 +1,10 @@
 [package]
 name="embervale"
-version="0.2.1"
+version="0.2.2"
 edition="2021"
 [dependencies]
 bevy = { version = "0.15.3", default-features = false }
+cpal = { version = "0.16.0", default-features = false }
 glam={version="0.27",features=["serde"]}
 macroquad = "0.4.14"
 serde = {version="1",features=["derive"]}

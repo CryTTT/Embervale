@@ -12,3 +12,4 @@ test-*.png
 bench-report.txt
 test-duel.rgba
 test-duel.wav
+/dist/

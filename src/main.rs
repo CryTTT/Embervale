@@ -13,12 +13,12 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
 struct Client{
  ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
- controls:Input,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,just_chat:bool,server_ip:String
+ controls:Input,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,audio_events:Vec<audio::Cue>,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui::image(include_bytes!("../assets/keep/stone_floor.png")));
- Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
+ Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,audio_events:Vec::with_capacity(8),just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
@@ -161,17 +161,9 @@ fn simulation(mut state:NonSendMut<Client>){
  if s.net.is_none()&&s.panel!=Panel::Pause{
  s.acc+=s.dt;while s.acc>=STEP{s.actual.update(STEP);s.acc-=STEP}
  }
- if !s.silent&&!s.smoke{
- if let (Some(a),Some(b))=(s.actual.get(s.id),s.visible.get(s.id)){
- let foe=s.actual.get(a.enemy);
- let struck=foe.zip(s.visible.get(a.enemy)).filter(|(new,old)|new.hp<old.hp && new.enemy==a.id);
- if let Some((target,_))=struck {audio::cue(if target.blocking{8}else{2})}
- else if a.hp<b.hp{audio::cue(if a.blocking{8}else{7})}
- else if a.result!=0&&b.result==0{audio::cue(if a.result==1{5}else{6})}
- else if a.attack>b.attack && a.flash<0.37 && foe.is_none_or(|q|q.flash<0.37){audio::cue(1)}
- else if b.charge>0.16&&a.charge==0.{audio::cue(3)}
- else if a.vel.y>7.&&b.vel.y<=0.{audio::cue(4)}
- }
+ if !s.silent&&(!s.smoke||s.playtest){
+    audio::collect(&s.actual,&s.visible,s.id,&mut s.audio_events);
+    if !s.smoke{for &cue in &s.audio_events{audio::play(cue)}}
  }
  let view=s.settings.view();
  let goal=s.actual.get(s.id).map_or(0.,|p|view.fov_offset(p.running,p.charge));
@@ -390,6 +382,7 @@ impl Plugin for Embervale{
 }
 fn main(){
  let args:Vec<_>=std::env::args().collect();
+ if args.iter().any(|v|v=="--audio-test"){if !audio::probe(){std::process::exit(2)}return}
  if args.iter().any(|v|v=="--match-1.8"){
      let mut settings=settings::Settings::load();
      if !settings.import(){std::process::exit(2)}
@@ -404,6 +397,7 @@ fn main(){
  let profile_test=args.iter().any(|v|v=="--test-profile");
  let smoke=playtest||profile_test||args.iter().any(|v|v=="--smoke");
  macroquad::Window::from_config(Conf{window_title:"Embervale".into(),window_width:1280,window_height:720,sample_count:4,window_resizable:true,..Default::default()},async move{
+ let _device=if smoke{None}else{audio::open()};
  let mut app=App::new();let mut client=Client::new();client.smoke=smoke;if !smoke||profile_test{client.settings=settings::Settings::load()}
  client.playtest=playtest;
  let mut exercise=playtest.then(||playtest::Run::new(capture));

@@ -1,25 +1,23 @@
-// Original mono PCM. Short resonant transients with a filtered, seeded noise bed.
-// Windows reads these buffers asynchronously, so samples live for the process.
-use std::{
-    f32::consts::TAU,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        OnceLock,
-    },
-};
-#[cfg(windows)]
-#[link(name = "winmm")]
-extern "system" {
-    fn PlaySoundA(data: *const u8, module: usize, flags: u32) -> i32;
-}
+//! Original PCM effects. A shared event list feeds live play and captured rounds.
+mod mixer;
+use crate::game::{forward, Hero, Kind, World};
+pub use mixer::{open, play, probe, Cue};
+use std::f32::consts::TAU;
+const EFFECTS: usize = 14;
 const RATE: u32 = 44100;
 const VARIANTS: usize = 4;
-fn wav(pcm: &[i16]) -> Vec<u8> {
+fn wav(pcm: &[i16], channels: u32) -> Vec<u8> {
     let bytes = pcm.len() as u32 * 2;
     let mut out = b"RIFF".to_vec();
     out.extend((36 + bytes).to_le_bytes());
     out.extend(b"WAVEfmt ");
-    for word in [16u32, 65537, RATE, RATE * 2, 1048578] {
+    for word in [
+        16u32,
+        (channels << 16) | 1,
+        RATE,
+        RATE * channels * 2,
+        (16 << 16) | (channels * 2),
+    ] {
         out.extend(word.to_le_bytes())
     }
     out.extend(b"data");
@@ -30,7 +28,9 @@ fn wav(pcm: &[i16]) -> Vec<u8> {
     out
 }
 fn sample(id: usize, variant: usize) -> Vec<i16> {
-    let secs = [0.10, 0.14, 0.155, 0.16, 0.12, 0.42, 0.32, 0.18, 0.16][id];
+    let secs = [
+        0.10, 0.14, 0.155, 0.16, 0.12, 0.42, 0.32, 0.18, 0.16, 0.145, 0.225, 0.195, 0.195, 0.25,
+    ][id];
     let n = (secs * RATE as f32) as usize;
     let mut seed = 73737u32 + variant as u32 * 977 + id as u32;
     let pitch = [1., 0.938, 1.045, 0.976][variant];
@@ -74,43 +74,123 @@ fn sample(id: usize, variant: usize) -> Vec<i16> {
                 4 => 0.65 * bass * (-32. * t).exp() + 0.06 * ring(108., 48.),
                 5 => 0.11 * ring(440., 10.) + 0.09 * ring(660., 9.) + 0.048 * ring(880., 7.),
                 6 => 0.09 * ring(196., 11.) + 0.06 * ring(294., 12.),
+                9 => {
+                    0.13 * ring(320., 48.)
+                        + 0.06 * ring(618., 42.)
+                        + rustle * 0.62 * (-34. * x).exp()
+                }
+                10 => {
+                    0.29 * ring(135., 26.)
+                        + 0.18 * ring(236., 41.)
+                        + 0.085 * ring(824., 53.)
+                        + 0.051 * ring(1270., 29.)
+                        + ((high - mid) * 0.65 + rustle * 0.7 + bass * 1.23) * (-55. * x).exp()
+                }
+                11 => {
+                    0.20 * ring(203., 39.)
+                        + 0.09 * ring(421., 45.)
+                        + 0.13 * ring(641., 70.)
+                        + ((high - mid) * 1.3 + rustle * 0.8 + bass) * (-78. * x).exp()
+                }
+                12 | 13 => {
+                    let heel = if id == 12 { 1. } else { 1.42 };
+                    let grit = (-(x - 0.066).abs() * 66.).exp();
+                    heel * (0.17 * ring(86., 38.)
+                        + 0.09 * ring(160., 52.)
+                        + bass * 1.2 * (-39. * x).exp())
+                        + 0.19 * rustle * (-23. * x).exp()
+                        + grit * (0.32 * bass + 0.12 * rustle)
+                }
                 _ => 0.08 * ring(495., 50.) + 0.06 * ring(743., 60.),
             };
             (v.tanh() * transient * 17200.) as i16
         })
         .collect()
 }
-pub fn preview(events: &[(u32, usize)], frames: u32) {
-    let mut out = vec![0i16; (frames * RATE / 60) as usize];
-    for (i, &(frame, id)) in events.iter().enumerate() {
-        for (d, v) in out[(frame * RATE / 60) as usize..]
-            .iter_mut()
-            .zip(sample(id, i % VARIANTS))
-        {
-            *d = d.saturating_add(v);
+pub fn preview(events: &[(u32, Cue)], frames: u32) {
+    let mut mix = mixer::Mixer::new(RATE);
+    let mut out = Vec::with_capacity((frames * RATE / 30) as usize);
+    let mut events = events.iter().peekable();
+    for frame in 0..frames {
+        while let Some(&&(_, event)) = events.peek().filter(|entry| entry.0 == frame) {
+            mix.play(event);
+            events.next();
+        }
+        for _ in 0..RATE / 60 {
+            out.extend(mix.pair().map(|s| (s * 32767.) as i16));
         }
     }
-    std::fs::write("test-duel.wav", wav(&out)).unwrap();
+    std::fs::write("test-duel.wav", wav(&out, 2)).unwrap();
 }
+
 pub fn cue(id: usize) {
-    static SAMPLES: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
-    static SEQ: AtomicUsize = AtomicUsize::new(0);
-    let variant = if matches!(id, 2 | 7 | 8) {
-        SEQ.fetch_add(1, Ordering::Relaxed) % VARIANTS
-    } else {
-        0
-    };
-    let bank = SAMPLES.get_or_init(|| {
-        (0..9 * VARIANTS)
-            .map(|i| wav(&sample(i / VARIANTS, i % VARIANTS)))
-            .collect()
-    });
-    let sound = &bank[id * VARIANTS + variant];
-    #[cfg(windows)]
-    unsafe {
-        PlaySoundA(sound.as_ptr(), 0, 7);
+    play(Cue::new(id));
+}
+fn footsteps(p: &Hero, prev: &Hero, pan: f32, volume: f32, events: &mut Vec<Cue>) {
+    let on_ground = p.pos.y <= p.floor_height() + 0.002 && p.vel.y.abs() < 0.1;
+    if on_ground && prev.vel.y < -2. && prev.pos.y > prev.floor_height() + 0.003 {
+        events.push(Cue::spatial(13, pan, volume * 0.82));
+    } else if on_ground
+        && p.gait > prev.gait
+        && (p.gait / 3.45).floor() > (prev.gait / 3.45).floor()
+    {
+        let weight = if p.low > 0.09 {
+            0.19
+        } else if p.running {
+            0.62
+        } else {
+            0.42
+        };
+        events.push(Cue::spatial(12, pan, weight * volume));
+    }
+    if prev.charge > 0.15 && p.charge == 0. && p.weapon() == 2 {
+        events.push(Cue::spatial(3, pan, volume));
+    }
+    if p.attack > prev.attack + 0.01 {
+        events.push(Cue::spatial(1, pan, 0.57 * volume));
     }
 }
+
+pub fn collect(w: &World, prev: &World, id: u32, out: &mut Vec<Cue>) {
+    out.clear();
+    let (Some(p), Some(old)) = (w.get(id), prev.get(id)) else {
+        return;
+    };
+    if p.enemy != old.enemy || p.respawns != old.respawns || old.result != 0 {
+        return;
+    }
+    footsteps(p, old, 0., 0.76, out);
+    if p.vel.y > 7. && old.vel.y <= 0. && p.flash == 0. {
+        out.push(Cue::new(4))
+    }
+    if p.result != 0 {
+        out.push(Cue::spatial(if p.result == 1 { 5 } else { 6 }, 0., 0.53))
+    }
+    if p.hp < old.hp {
+        out.push(Cue::spatial(if p.blocking { 8 } else { 7 }, 0., 0.93))
+    }
+    let (Some(q), Some(last)) = (w.get(p.enemy), prev.get(p.enemy)) else {
+        return;
+    };
+    let d = q.pos - p.pos;
+    let pan = d.normalize_or_zero().dot(forward(p.yaw + TAU * 0.25)) * 0.9;
+    let attenuation = (1. / (1. + 0.19 * d.length())).min(0.9);
+    footsteps(q, last, pan, attenuation, out);
+    if q.hp < last.hp {
+        let kind = q.contact.map(|v| v.kind);
+        let id = match kind {
+            Some(Kind::Guard) => 8,
+            Some(Kind::Critical) => 10,
+            Some(Kind::Arrow) => 11,
+            _ => 2,
+        };
+        out.push(Cue::spatial(id, pan * 0.57, 1.));
+    }
+    if p.score.interrupts > old.score.interrupts || q.score.interrupts > last.score.interrupts {
+        out.push(Cue::spatial(9, pan * 0.4, 0.92));
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn impact_variants_are_distinct_and_fade_to_silence() {
@@ -124,5 +204,5 @@ fn impact_variants_are_distinct_and_fade_to_silence() {
         preview.extend(data);
         preview.extend(std::iter::repeat(0).take(15000));
     }
-    std::fs::write("target/impact-preview.wav", wav(&preview)).unwrap();
+    std::fs::write("target/impact-preview.wav", wav(&preview, 1)).unwrap();
 }

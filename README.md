@@ -4,65 +4,56 @@ A native Windows fantasy dueling game built in Rust. Bevy 0.15.3 schedules gamep
 
 ## Play
 
-Run Embervale.exe. Select a mode and choose **Practice vs Bot** to play immediately. Matches open in first person and have no time limit. F5 or V cycles through first person, chase view and front view. The buttons beside the name switch heroes. Click the name to edit it.
-
-Open **Controls** on the title screen or press **Esc** in a match to drag the mouse sensitivity slider. It runs from 0% to 200% on a cubic scale. Reset returns it to 100%. Your preferences are stored in `%LOCALAPPDATA%/Embervale/controls.json`.
-
-Choose **Low lift** (default) for flatter knockback with no extra sprint lift or airborne relaunch. Choose **Classic 1.8** to restore the higher vertical impulses. Choose before entering practice or hosting. The host sets the profile for everyone. Standalone servers use Low lift unless started with `--server --classic-kb`.
-
-**Host Server** starts a multiplayer plaza on TCP port 39815. Friends choose **Join Server** and enter the reachable host address displayed in the plaza. On one PC, use 127.0.0.1 for a second client. A private LAN address works only on that network or a connected private network. Internet play requires a reachable host. No public matchmaking service is bundled.
-
-The host can also run Embervale.exe --server as a standalone process. The protocol uses plain TCP, guest names and unencrypted text chat. Use a trusted network. Closing the host ends its session.
-
-In the plaza, press M to select a mode and R to queue. Both players must select the same mode. Press F near another player to challenge them, or P to select a player. Accept with Y or decline with N.
-
-After a match, press **R** to replay against the bot or request a rematch with your opponent. Both online players must agree. Press **Enter** to return to the plaza instead. Use the same build on both PCs for rematches.
+Open **Embervale.exe** and check the build number next to Quit. Choose a duel mode, a practice level and **Practice duel**. The bot waits until you move, jump, attack or guard. Looking around is safe. Select **Explore lobby** to practice movement without an opponent. Matches have no time limit.
 
 | Action | Input |
 | --- | --- |
 | Move and aim | WASD and mouse |
-| Mouse sensitivity | Controls or Esc slider, minus or plus |
-| Sprint or sneak | Ctrl or double W, Shift to sneak |
-| Jump | Space |
+| Sprint | Hold left Ctrl with W or tap W twice. Imported profiles with J bound to sprint also accept J. |
+| Sneak and jump | Left Shift and Space |
 | Attack | Left click |
-| Block or draw bow | Hold right click, release to shoot |
-| Select slot, inventory, drop | 1Ã¢â‚¬â€œ9 or wheel, E, Q |
-| Change camera | F5 or V |
+| Guard, draw or reel | Right click. Release a drawn bow to shoot. |
+| Select slot, inventory, drop | 1–9 or mouse wheel, E, Q |
+| Change camera | F5 or V cycles first person, chase and front view |
 | Chat and player list | T or Enter, Tab |
 | Fullscreen, sound, menu | F11, B, Esc |
+| Replay or leave after a duel | R for rematch, Enter for lobby |
 
-## Sky Trail
+### Tune the camera
 
-Choose **Sky Trail** for a solo run, or press **G** in the online plaza. Press **R** to queue before or during a run. A match takes you straight into the arena. The trail has 120 jumps over three ascending circuits. Follow the arrows to the highlighted platform. The golden gates save your progress every ten jumps. Use Ctrl + W to sprint and Space to jump. Release W to shorten a jump.
+Open **Controls** or press **Esc**. Drag sensitivity from 0% to 200%, or use minus and plus in play for fine adjustments. Reset returns the slider to 100%. Change the vertical field of view with the two buttons next to its value. **Fixed FOV** prevents changes while sprinting or drawing the bow. The hand and item have independent framing.
 
-Falling returns you to the last gate. Press **C** to return manually or restart after finishing. **G** exits to the plaza. Leaving the trail or joining a match clears the run.
+**Import 1.8 settings** reads local camera preferences on request. It converts sensitivity, field of view, inversion, view bobbing, dynamic FOV and the J sprint binding. **Use custom** switches back to your earlier controls. The two profiles are stored separately in `%LOCALAPPDATA%\Embervale\controls.json`. The game does not send these settings to other players. Run `Embervale.exe --match-1.8` to refresh the imported profile from legacy local settings.
 
-## Duel practice
+### Duel practice
 
-The bot waits for movement, a jump, an attack or a guard input. Looking around is safe. Each of the ten hearts represents 10 HP. A normal sword hit costs 6 HP, a falling critical costs 9, and a fully charged arrow costs 10. Both players recover 5 HP per four seconds without taking damage. The recovery clock restarts on damage.
+Classic uses **1** for the sword, **2** for the bow and **3** for the fishing rod. A rod contact interrupts movement without dealing damage. In the other modes the primary item is in slot **1**. Rookie through Pro change how the opponent reacts and positions itself. All levels use the same health, reach, damage and movement.
 
-In Classic Duel, use **1** for the sword, **2** for the bow and **3** for the fishing rod. Right-click with the rod to cast or reel in. A successful cast briefly pushes an unguarded opponent without dealing damage. Switching slots retracts the line. Block with the sword itself.
+Aim the crosshair at the other player. Each click tests the eye ray against their selection box within three metres. A sprint hit spends forward momentum. Holding the sprint key resumes sprinting on the next movement tick. Double-tap sprinting requires another tap after a sprint hit. Releasing and pressing W also helps control distance. The server advances movement at 120 Hz with 20 Hz reference timings. **Low lift** gives a shallower hop. **Classic 1.8** uses stronger vertical impulses. Choose a profile before practice or hosting. The host decides in multiplayer.
 
-Aim at the opponent with the crosshair. Each left click attempts a strike. A successful sprint hit spends the sprint bonus. Hold Ctrl and briefly release and press W again, tap S, or briefly block and release to set up the next sprint hit. Holding guard reduces damage and prevents repeated strikes. Time a falling hit for a critical. A half-second damage window prevents repeated equal hits. A stronger hit during that window deals the difference.
+The red bars show your health at the lower left and the opponent's at the top. Each player starts with 100 HP. Normal sword strikes deal 6, falling criticals 9, and a full bow shot 10. After a hit there is a half-second damage window. A stronger hit during that window only deals its excess. Players recover 5 HP after four seconds without damage and every four seconds thereafter. Two consecutive hits start a combo display. A counterhit, simultaneous trade or two seconds without another hit ends the streak. Combos do not multiply damage.
 
-Your hearts are above the hotbar and the opponent's health is at the top. A brief diagonal marker confirms a hit. Gold marks a critical. Two consecutive hits start a combo display. A counterhit, simultaneous trade, or two seconds without another hit clears the streak. The counter does not multiply damage.
+The results compare both players' damage, clean hits, longest combo and equipment-specific actions. A partial follow-up can increase total damage without adding a new combo hit. Embervale uses original characters, arenas and balance. A local control match cannot reproduce a remote server's latency or combat plugins.
 
-The host updates knockback velocity at 20 Hz while moving players and checking contact at 120 Hz. A sprint hit adds a push along your aim to the base push away from you. At full draw, arrows leave at 60 world units per second. Use the same build for all players.
+### Multiplayer and Sky Trail
 
-This is Embervale's original combat model with 100 HP and custom equipment balance. It is tuned for a classic 1.8-style feel. Use matching builds for multiplayer.
+Choose **Host server** to open a plaza. Friends choose **Join server** and enter the reachable host address. The default port is TCP 39815. Enter 127.0.0.1 on a second copy on the same PC. A private LAN address works within that network or a connected private network. Guests use unverified display names and plain TCP chat. Use a trusted network. There is no hosted public service.
+
+In the plaza press **M** to choose a mode, **R** to queue or cancel, **F** to challenge someone nearby, or **P** to pick a player. **Y** accepts and **N** declines. Both players must accept a rematch. Chat works in the plaza and duels. Esc pauses solo practice. Online matches keep running. A dedicated host can run `Embervale.exe --server`, optionally with `--classic-kb`.
+
+Choose **Sky Trail** or press **G** in the lobby. Follow the arrows through 120 jumps with a checkpoint every ten. **C** returns to a checkpoint or restarts after the finish. Falling keeps your queue. Joining a match or returning to the plaza with **G** clears your run.
 
 ## Build and verify
 
-Use a Windows Rust toolchain with the appropriate system linker and Windows libraries. The compiled game includes its assets and requires no separate model editor.
+Use a Windows Rust toolchain with a system linker and the required Windows libraries. For the detailed characters, bake the local assets first as described below. From a configured PowerShell session run the packaging script.
 
-    cargo test --release --locked
-    cargo build --release --locked
-    .\target\release\embervale.exe --smoke
-    .\target\release\embervale.exe --network-test
+```powershell
+.\Publish-Game.ps1 -Destination .\dist -LocalProfile
+```
 
-The smoke test checks movement, sprinting, jumping, swinging and blocking, and captures all four animated character previews, camera, sky and fullscreen frames in the current directory. It also captures the lobby, rod cast and Sky Trail. The network test runs a server and two clients on loopback and checks queueing on the course, chat, a direct challenge, movement, hits, both results and a mutually accepted rematch.
+The script requires the detailed character pack. It runs release tests, stages the game, checks both host profiles on loopback and verifies the installed binary hash. It keeps the prior executable under `target/package-check`. Omit `-LocalProfile` for default screenshots. If the output device is unavailable the game can still run silently.
 
-To regenerate models with Sculta on PATH, run .\Build-Models.ps1 and rebuild.
+Individual diagnostics are `--smoke`, `--test-profile`, `--network-test`, `--audio-test`, and `--benchmark`. Run them in a writable directory. The benchmark records gameplay frame times in `bench-report.txt`. `--capture-demo` writes a scripted 15-second 1280×720 RGBA recording at 30 fps and a stereo WAV track. Allow 1.7 GB for the intermediate recording. Run `.\Build-Models.ps1` with Sculta on PATH to regenerate the original prop models.
 
 ## Collaboration
 
@@ -72,7 +63,7 @@ The renderer receives an interpolated Hero. Position uses Y up. Gait accumulates
 
 ## The forest keep
 
-The courtyard is modeled in Rust. Its materials use the [Stone Floor](https://polyhaven.com/a/stone_floor) color and normal maps, [Mossy Stone Wall](https://polyhaven.com/a/mossy_stone_wall) and [Medieval Wood](https://polyhaven.com/a/medieval_wood). The surrounding forest uses the [Misty Pines](https://polyhaven.com/a/misty_pines) panorama. All four are from [Poly Haven](https://polyhaven.com/license).
+The courtyard is modeled in Rust. Materials use [Stone Floor](https://polyhaven.com/a/stone_floor), [Mossy Stone Wall](https://polyhaven.com/a/mossy_stone_wall) and [Medieval Wood](https://polyhaven.com/a/medieval_wood). The horizon combines [Alps Field](https://polyhaven.com/a/alps_field) and [Kloppenheim 06 Pure Sky](https://polyhaven.com/a/kloppenheim_06_puresky). These environment assets are from [Poly Haven](https://polyhaven.com/license).
 
 ## Full character build
 
