@@ -12,18 +12,18 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 enum Panel{Home,None,Help,Name,Connect,Lan,Share,Wait,Pause,Chat,Inventory,Players}
 struct Client{
  ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<net::Host>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
- controls:Input,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,audio_events:Vec<audio::Cue>,just_chat:bool,server_ip:String
+ controls:Input,autorun:bool,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,audio_events:Vec<audio::Cue>,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui::image(include_bytes!("../assets/keep/stone_floor.png")));
- Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,audio_events:Vec::with_capacity(8),just_chat:false,server_ip:String::new()}
+ Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),autorun:false,full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,audio_events:Vec::with_capacity(8),just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{link.send(cmd);}else{self.actual.act(self.id,cmd)}}
  fn home(&mut self){
  self.net=None;self.host=None;self.buf.clear();self.server_ip.clear();self.next_send=0.;
- self.actual=World::default();self.visible=World::default();self.panel=Panel::Home;self.prev_enemy=u32::MAX;self.error.clear();self.controls=Input::default();self.until=0.;
+ self.actual=World::default();self.visible=World::default();self.panel=Panel::Home;self.prev_enemy=u32::MAX;self.error.clear();self.controls=Input::default();self.autorun=false;self.until=0.;
  }
  fn solo(&mut self,duel:bool){self.home();self.actual.launch=self.settings.launch;self.actual.time=if self.smoke{0.076}else{get_time() as f32};self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Practice(self.mode,self.settings.difficulty))}}
  fn direct(&mut self,host:bool){
@@ -90,7 +90,8 @@ fn input(mut state:NonSendMut<Client>){
  else if s.panel==Panel::None{s.panel=Panel::Pause}else{s.panel=Panel::None}
  }
  if s.panel==Panel::None&&me.invite==0&&me.result==0{
- if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
+ if is_key_pressed(K::N){s.autorun=!s.autorun;s.tell(if s.autorun{"Auto-run on"}else{"Auto-run off"})}
+ else if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
  else if is_key_pressed(K::E){s.panel=Panel::Inventory}
  else if me.enemy==0&&s.hosting_room()&&is_key_pressed(K::I){s.panel=Panel::Share;s.until=0.}
  else if me.enemy==0&&is_key_pressed(K::P){s.panel=Panel::Players}
@@ -135,9 +136,9 @@ fn input(mut state:NonSendMut<Client>){
  let axis=|a,b|is_key_down(a) as i32 as f32-is_key_down(b) as i32 as f32;
  let keyboard=vec2(axis(K::Right,K::Left)*2.5,axis(K::Up,K::Down)*1.92);
  aim::turn(c,delta,view.radians_per_count(),keyboard*s.dt);
- c.z=axis(K::W,K::S);c.x=axis(K::D,K::A);
+ let manual_z=axis(K::W,K::S);c.z=if manual_z.abs()>0.{manual_z}else if s.autorun{1.}else{0.};c.x=axis(K::D,K::A);
  if is_key_pressed(K::W){c.tapped=get_time()-s.last_w<0.35;s.last_w=if c.tapped{-1.}else{get_time()}}
- c.sprint=is_key_down(K::LeftControl)||(view.sprint_j&&is_key_down(K::J));c.shift=is_key_down(K::LeftShift);
+ c.sprint=is_key_down(K::LeftControl)||(view.sprint_j&&is_key_down(K::J))||(s.autorun&&c.z>0.8);c.shift=is_key_down(K::LeftShift);
  c.jump|=is_key_pressed(K::Space)||is_key_down(K::Space);c.attack|=is_mouse_button_pressed(MouseButton::Left)||(!view.sprint_j&&is_key_pressed(K::J));
  c.hold=is_mouse_button_down(MouseButton::Right)||is_key_down(K::K);c.drop|=is_key_pressed(K::Q);
  for (j,key) in KEYS.iter().enumerate(){if is_key_pressed(*key){c.slot=j}}
@@ -152,7 +153,7 @@ fn simulation(mut state:NonSendMut<Client>){
          s.local_swing=0.22
      }
  }
- let edge=s.actual.get(s.id).is_some_and(|p|p.enemy!=0 && p.input.slot!=s.controls.slot) || [K::W,K::S,K::A,K::D,K::LeftControl,K::J,K::LeftShift,K::Space].into_iter()
+ let edge=s.actual.get(s.id).is_some_and(|p|p.enemy!=0 && p.input.slot!=s.controls.slot) || [K::W,K::S,K::A,K::D,K::LeftControl,K::J,K::LeftShift,K::Space,K::N].into_iter()
      .any(|k|is_key_pressed(k)||is_key_released(k))
      ||is_mouse_button_pressed(MouseButton::Right)||is_mouse_button_released(MouseButton::Right);
  let send=s.net.is_none()||get_time()>=s.next_send||s.controls.attack||s.controls.drop||edge;
@@ -259,8 +260,8 @@ fn render(mut state:NonSendMut<Client>){
  }
  u.text("Applies to practice and games you host. Online, the host decides.",360.,310.,16.,0xbcae98,false);
  u.rect(360.,327.,560.,1.,0x6b5946);
- let rows=[("Move and aim","WASD and mouse"),("Mouse sensitivity","- / +"),("Sprint / sneak",if s.settings.view().sprint_j{"J, Ctrl or double W / Shift"}else{"Ctrl or double W / Shift"}),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","3 then right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players / invite","F / P / I"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
- for (i,(a,b)) in rows.iter().enumerate(){let y=344.+i as f32*20.;u.text(a,366.,y,17.,CREAM,false);u.text(b,638.,y,17.,0xd2bd9b,false)}
+ let rows=[("Move and aim","WASD and mouse"),("Auto-run toggle","N / pause menu"),("Mouse sensitivity","- / +"),("Sprint / sneak",if s.settings.view().sprint_j{"J, Ctrl or double W / Shift"}else{"Ctrl or double W / Shift"}),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","3 then right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players / invite","F / P / I"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
+ for (i,(a,b)) in rows.iter().enumerate(){let y=344.+i as f32*18.;u.text(a,366.,y,17.,CREAM,false);u.text(b,638.,y,17.,0xd2bd9b,false)}
  if u.button("Back",530.,640.,220.,44.,true){s.home()}
  }else if before==Panel::Wait{
      s.ui.label(if s.host.as_ref().is_some_and(net::Host::is_online){"Opening internet room…"}else{"Connecting…"},640.,340.,47.,GOLD);
@@ -315,7 +316,7 @@ fn render(mut state:NonSendMut<Client>){
  u.frame(274.,650.,732.,43.,NIGHT,0x536c8e);
  u.frame(469.,28.,342.,43.,NIGHT,GOLD);
  u.label(if me.course.is_some(){"G   Plaza      C   Checkpoint"}else{"G   Sky Trail   /   120 jumps"},640.,50.,22.,GOLD);
- u.label(if me.course.is_some(){"Ctrl + W   Sprint      Space   Jump      Follow the arrows to gold gates"}else if s.net.is_some(){"F   Duel     P   Players     T   Chat     I   Invite     V   Camera     Esc   Menu"}else{"WASD   Move     Space   Jump     V   Camera     Esc   Menu"},640.,671.,23.,CREAM);
+ u.label(if me.course.is_some(){if s.autorun{"N   Auto-run ON      Space   Jump      Follow the arrows to gold gates"}else{"Ctrl + W   Sprint      N   Auto-run OFF      Space   Jump      Follow gold gates"}}else if s.net.is_some(){if s.autorun{"N   Auto-run ON     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}else{"N   Auto-run OFF     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}}else{if s.autorun{"WASD   Move     N   Auto-run ON     Space   Jump     V   Camera     Esc   Menu"}else{"WASD   Move     N   Auto-run OFF     Space   Jump     V   Camera     Esc   Menu"}},640.,671.,23.,CREAM);
  }else{
  u.duel_hud(&me,s.visible.get(me.enemy),s.controls.slot);
  }
@@ -371,11 +372,12 @@ fn render(mut state:NonSendMut<Client>){
  }else{
      u.label(if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
  }
- if lobby&&s.hosting_room()&&u.button("Invite friends",446.,380.,388.,50.,true){s.panel=Panel::Share;s.until=0.}
- else if !(lobby&&s.hosting_room())&&u.button("Resume",446.,380.,388.,50.,true){s.panel=Panel::None}
- else if u.button("Toggle fullscreen",446.,444.,388.,49.,false){s.fullscreen()}
- else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,508.,388.,49.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
- else if u.button(if s.hosting_room(){"Close room and leave"}else if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,572.,388.,48.,false){s.home()}
+ if u.button(if s.autorun{"Auto-run: on   [N]"}else{"Auto-run: off   [N]"},446.,380.,388.,44.,s.autorun){s.autorun=!s.autorun}
+ else if lobby&&s.hosting_room()&&u.button("Invite friends",446.,432.,388.,48.,true){s.panel=Panel::Share;s.until=0.}
+ else if !(lobby&&s.hosting_room())&&u.button("Resume",446.,432.,388.,48.,true){s.panel=Panel::None}
+ else if u.button("Toggle fullscreen",446.,484.,388.,46.,false){s.fullscreen()}
+ else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,536.,388.,46.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
+ else if u.button(if s.hosting_room(){"Close room and leave"}else if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,588.,388.,46.,false){s.home()}
  }else if s.panel==Panel::Inventory{
  u.fade();u.frame(340.,215.,600.,285.,NIGHT,GOLD);u.label("Equipment",640.,268.,46.,GOLD);
  for i in 0..9{let x=375.+i as f32*59.;if u.button(&(i+1).to_string(),x,345.,53.,43.,false){s.controls.slot=i;s.panel=Panel::None}

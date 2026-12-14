@@ -13,6 +13,7 @@ Open **Embervale.exe** and check the build number next to Quit. Choose a duel mo
 | Action | Input |
 | --- | --- |
 | Move and aim | WASD and mouse |
+| Toggle auto-run | N. Automatically moves and sprints forward until toggled off. S temporarily overrides it. |
 | Sprint | Hold left Ctrl with W or tap W twice. Imported profiles with J bound to sprint also accept J. |
 | Sneak and jump | Left Shift and Space |
 | Attack | Left click |
@@ -25,7 +26,7 @@ Open **Embervale.exe** and check the build number next to Quit. Choose a duel mo
 
 ### Tune the camera
 
-Open **Controls** or press **Esc**. Drag sensitivity from 0% to 200%, or use minus and plus in play for fine adjustments. Reset returns the slider to 100%. Change the vertical field of view with the two buttons next to its value. **Fixed FOV** prevents changes while sprinting or drawing the bow. The hand and item have independent framing.
+Open **Controls** or press **Esc**. Drag sensitivity from 0% to 200%, or use minus and plus in play for fine adjustments. Reset returns the slider to 100%. Change the vertical field of view with the two buttons next to its value. **Fixed FOV** prevents changes while sprinting or drawing the bow. The hand and item have independent framing. Toggle auto-run with **N**, or use the auto-run button in the pause menu.
 
 **Import 1.8 settings** reads local camera preferences on request. It converts sensitivity, field of view, inversion, view bobbing, dynamic FOV and the J sprint binding. **Use custom** switches back to your earlier controls. The two profiles are stored separately in `%LOCALAPPDATA%\Embervale\controls.json`. The game does not send these settings to other players. Run `Embervale.exe --match-1.8` to refresh the imported profile from legacy local settings.
 
