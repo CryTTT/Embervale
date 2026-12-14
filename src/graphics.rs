@@ -91,6 +91,9 @@ struct AnimState{
  hit_direction:Vec3,
  last_flash:f32,
  hit_strength:f32,
+ hit_age:f32,
+ hit_flight:f32,
+ catch_side:f32,
  prev_yaw:f32,
  yaw_vel:f32,
  smooth_vel:Vec2,
@@ -113,7 +116,26 @@ impl AnimState{
   // Preserve the launch direction even after floor friction removes the impulse.
   if p.flash>self.last_flash || (!self.init && p.impact_time>0.) {
    self.hit_direction=p.kb.xz().normalize_or_zero().extend(0.).xzy();
-   self.hit_strength=if p.blocking{0.48}else if p.crit{1.15}else{1.};
+   if self.hit_direction.length_squared()<0.01{
+       self.hit_direction=p.contact.map_or(-forward(p.yaw),|hit|-hit.normal);
+   }
+   self.hit_strength=if p.blocking{0.52}else if p.crit{1.12}else{1.};
+   self.hit_age=(0.5-p.flash).max(0.);
+   // Keep the same recovery foot as the player turns in the air.
+   let local=Quat::from_rotation_y(p.yaw)*self.hit_direction;
+   self.catch_side=if local.x.abs()>0.25{local.x.signum()}else if local.z>=0.{1.}else{-1.};
+   let (mut y,mut speed)=(p.pos.y,p.vel.y);
+   let mut flight=self.hit_age;
+   for _ in 0..24 {
+       let dt=if speed<0.{(y/(-speed)).min(0.05)}else{0.05};
+       flight+=dt;y+=speed*dt;
+       if y<=0.0001{break}
+       speed=(speed-1.6)*0.98;
+   }
+   self.hit_flight=flight.clamp(0.23,0.94);
+  }else if self.hit_strength>0.{
+   self.hit_age=if p.flash>0.{0.5-p.flash}else{(self.hit_age+dt).min(1.4)};
+   if self.hit_age>self.hit_flight+0.32{self.hit_strength=0.;}
   }
   self.last_flash=p.flash;
   if !self.init||p.pos.distance_squared(self.prev_pos)>4.{
@@ -136,6 +158,9 @@ impl AnimState{
   let mut landed=false;
   if grounded&&!self.was_grounded&&self.air_vy_min< -1.2&&self.land_cooldown<=0.{
    let impact=(-self.air_vy_min).clamp(1.5,14.)*if p.flash>0.{0.019}else{0.042};
+   if self.hit_strength>0. && p.impact_time==0. && self.hit_age>0.15 && self.hit_age<self.hit_flight+0.06 {
+       self.hit_flight=self.hit_age;
+   }
    self.land_vel+=impact*14.;
    self.land_cooldown=0.14;
    landed=true;

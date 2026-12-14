@@ -49,7 +49,8 @@ try {
         "menu"="Menu"; "first"="First-person"; "third"="Sprinting"; "block"="Blocking";
         "combo"="Combo"; "controls"="Controls"; "crosscut"="Crosscut"; "rod"="Fishing-Rod";
         "jump"="Jump"; "pause"="Pause"; "course"="Sky-Trail"; "sky"="Sky"; "hero1"="Archer";
-        "hero2"="Vanguard"; "hero3"="Ninja"; "lobby"="Lobby"; "recoil"="Impact"; "results"="Results"
+        "hero2"="Vanguard"; "hero3"="Ninja"; "lobby"="Lobby"; "recoil"="Impact"; "results"="Results";
+        "recover"="Recovery"; "training"="Practice"; "distance"="Contact"; "windup"="Windup"
     }
     foreach ($key in $screens.Keys) {
         $img = Get-Item -LiteralPath (Join-Path $checkDir "test-$key.png")

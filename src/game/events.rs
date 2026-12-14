@@ -28,6 +28,10 @@ pub struct Score {
     pub accurate: u32,
     pub interrupts: u32,
     pub longest: u16,
+    // Horizontal separation at the accepted hit. Recording a distance
+    // avoids confusing the post-impact gap with the actual attack range.
+    #[serde(default)]
+    pub received: Option<(Kind, u16)>,
 }
 
 pub(super) struct Knock {
@@ -41,6 +45,8 @@ pub(super) struct Knock {
 impl World {
     pub(super) fn resolve(&mut self, hit: Knock) -> Option<(u32, u32)> {
         let i = self.at(hit.target)?;
+        let attacker = self.get(self.p[i].enemy)?;
+        let range_cm = ((attacker.pos - self.p[i].pos).xz().length() * 100.).round() as u16;
         let victim = &mut self.p[i];
         let was = victim.hp;
         let vulnerable = victim.flash <= 0.;
@@ -73,6 +79,7 @@ impl World {
         // A snapshot includes only the most recent contact. Do not attach particles
         // to a retreating body or emit a full second shower on bonus damage.
         if vulnerable {
+            victim.score.received = Some((hit.kind, range_cm));
             victim.contact = Some(Contact {
                 point: hit.at,
                 normal: -hit.heading,

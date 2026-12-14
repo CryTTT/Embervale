@@ -303,7 +303,7 @@ mod tests {
         let mut s: Settings = serde_json::from_slice(before).unwrap();
         assert_eq!(
             (s.custom.percent, s.launch, s.difficulty),
-            (74., Launch::Classic, Difficulty::Pro)
+            (74., Launch::Classic, Difficulty::Duelist)
         );
         for difficulty in Difficulty::ALL {
             s.difficulty = difficulty;

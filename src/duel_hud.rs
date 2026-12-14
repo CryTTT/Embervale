@@ -62,6 +62,26 @@ impl Ui {
             if enemy.waiting {
                 self.edge(392., top + 79., 496., 36., 0x0b0c0c, 0.91);
                 self.label("Move or attack to begin", 640., top + 96., 20., CREAM);
+            } else if enemy.bot && me.result == 0 {
+                use crate::game::Kind;
+                let right = 1280. - left - 52.;
+                let (item, distance) = match me.score.received {
+                    Some((Kind::Rod, _)) => ("Rod interrupt", None),
+                    Some((Kind::Arrow, _)) => ("Arrow", None),
+                    Some((Kind::Critical, d)) => ("Critical", Some(d)),
+                    Some((_, d)) => ("Sword", Some(d)),
+                    None => ("", None),
+                };
+                if !item.is_empty() {
+                    let text = if let Some(cm) = distance {
+                        format!("{}    {:.2} m", item, cm as f32 / 100.)
+                    } else {
+                        item.to_owned()
+                    };
+                    self.edge(right - 196., bottom - 98., 242., 73., 0x09090a, 0.76);
+                    self.label("LAST CONTACT", right - 76., bottom - 79., 14., 0xd0b998);
+                    self.label(&text, right - 76., bottom - 52., 20., CREAM);
+                }
             }
         }
         if me.combo >= 2 && me.combo_time > 0. {

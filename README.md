@@ -27,9 +27,18 @@ Open **Controls** or press **Esc**. Drag sensitivity from 0% to 200%, or use min
 
 ### Duel practice
 
-Classic uses **1** for the sword, **2** for the bow and **3** for the fishing rod. A rod contact interrupts movement without dealing damage. In the other modes the primary item is in slot **1**. Rookie through Pro change how the opponent reacts and positions itself. All levels use the same health, reach, damage and movement.
+Classic uses **1** for the sword, **2** for the bow and **3** for the fishing rod. A rod contact interrupts movement without dealing damage. In the other modes the primary item is in slot **1**. New profiles start on **Duelist**. Press **Esc** during a practice match to change difficulty without losing progress. The bot has the same health, damage and movement rules as you. Each swing must pass the normal aiming test and a shorter horizontal distance limit, measured between the two players at impact.
 
-Aim the crosshair at the other player. Each click tests the eye ray against their selection box within three metres. A sprint hit spends forward momentum. Holding the sprint key resumes sprinting on the next movement tick. Double-tap sprinting requires another tap after a sprint hit. Releasing and pressing W also helps control distance. The server advances movement at 120 Hz with 20 Hz reference timings. **Low lift** gives a shallower hop. **Classic 1.8** uses stronger vertical impulses. Choose a profile before practice or hosting. The host decides in multiplayer.
+| Practice level | Sword distance limit | Windup before contact |
+| --- | ---: | ---: |
+| Rookie | 2.48 m | 202 ms |
+| Duelist | 2.64 m | 174 ms |
+| Veteran | 2.84 m | 141 ms |
+| Pro | 2.90 m | 133 ms |
+
+Step away during the windup to make a swing miss. **Last contact** shows the last incoming sword distance or identifies a ranged hit. A rod can interrupt you from beyond sword range.
+
+Aim the crosshair at the other player. Each click tests the eye ray against their selection box within three metres. A sprint hit spends forward momentum. Holding the sprint key resumes sprinting on the next movement tick. Double-tap sprinting requires another tap after a sprint hit. Releasing and pressing W also helps control distance. The server advances movement at 120 Hz with 20 Hz reference timings. **Low lift** gives a short backward step with about 27 cm of lift and no extra launch on a midair hit. **Classic 1.8** uses stronger vertical impulses. Choose a profile before practice or hosting. The host decides in multiplayer.
 
 The red bars show your health at the lower left and the opponent's at the top. Each player starts with 100 HP. Normal sword strikes deal 6, falling criticals 9, and a full bow shot 10. After a hit there is a half-second damage window. A stronger hit during that window only deals its excess. Players recover 5 HP after four seconds without damage and every four seconds thereafter. Two consecutive hits start a combo display. A counterhit, simultaneous trade or two seconds without another hit ends the streak. Combos do not multiply damage.
 

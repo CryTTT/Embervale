@@ -352,6 +352,11 @@ struct Reaction {
     lean: Vec2,
     twist: f32,
     brace: f32,
+    catch: f32,
+    weight: f32,
+    local: Vec2,
+    plant: f32,
+    travel: f32,
 }
 fn pulse(t: f32, peak: f32, end: f32) -> f32 {
     let x = (t / peak).min((end - t) / (end - peak)).clamp(0., 1.);
@@ -359,11 +364,18 @@ fn pulse(t: f32, peak: f32, end: f32) -> f32 {
 }
 impl Reaction {
     fn new(p: &Hero, a: &AnimState) -> Self {
-        let t = 0.5 - p.flash;
+        if a.hit_strength <= 0. {
+            return Self::default();
+        }
+        let t = a.hit_age;
+        let flight = a.hit_flight.max(0.21);
         let d = (Quat::from_rotation_y(p.yaw) * a.hit_direction).xz();
         let strength = a.hit_strength;
-        let kick = pulse(t, 0.068, 0.265);
-        let recovery = pulse(t - 0.15, 0.115, 0.29);
+        let kick = pulse(t, 0.071, 0.257);
+        let catch = pulse(t - flight + 0.082, 0.132, 0.306);
+        let recovery = pulse(t - 0.12, 0.14, flight + 0.05);
+        let weight =
+            action::ramp(t, 0., 0.089) * (1. - action::ramp(t, flight + 0.035, flight + 0.253));
         let sign = if d.x.abs() > 0.12 {
             d.x.signum()
         } else if p.id % 2 == 0 {
@@ -372,21 +384,27 @@ impl Reaction {
             -1.
         };
         Self {
-            lean: d * strength * (kick - 0.23 * recovery),
-            twist: sign * strength * (pulse(t, 0.092, 0.315) - 0.16 * recovery),
-            brace: strength * pulse(t, 0.132, 0.406),
+            lean: d * strength * (kick - 0.30 * recovery - 0.42 * catch),
+            twist: sign * strength * (pulse(t, 0.105, 0.357) - 0.36 * recovery),
+            brace: strength * (0.69 * pulse(t, 0.128, flight + 0.04) + 0.86 * catch),
+            catch: strength * catch,
+            local: d,
+            plant: a.catch_side,
+            weight: weight * strength.min(1.),
+            travel: (t / flight).clamp(0., 1.),
         }
     }
     fn rotation(self, name: &str) -> Quat {
         let pitch = self.lean.y;
         let side = self.lean.x;
         let (x, y, z) = match name {
+            "Hips" => (-0.035 * self.brace, -0.136 * self.twist, 0.05 * side),
             "Spine" => (
-                0.16 * pitch - 0.07 * self.brace,
-                0.075 * self.twist,
-                -0.16 * side,
+                0.16 * pitch - 0.092 * self.brace,
+                0.14 * self.twist,
+                -0.165 * side,
             ),
-            "Spine2" => (0.14 * pitch, 0.13 * self.twist, -0.15 * side),
+            "Spine2" => (0.118 * pitch, 0.126 * self.twist, -0.128 * side),
             "Neck" => (
                 0.12 * pitch - 0.14 * self.brace,
                 -0.075 * self.twist,
@@ -475,8 +493,14 @@ impl Actor {
                 let roll = weight_shift.sin() * 0.028 * amount;
                 let step =
                     0.07 * amount + 0.035 * run + 0.022 * amount * (weight_shift * 2. - 0.5).sin();
-                let settle = a.land_squash + p.low + guard * 0.038 + 0.026 * reaction.brace;
-                let hips = vec3(roll, -step - 0.035 - settle, 0.055 * guard) * planted;
+                let settle = a.land_squash + p.low + guard * 0.038;
+                let mut hips = vec3(roll, -step - 0.035 - settle, 0.055 * guard) * planted;
+                let shift = reaction.local * (0.069 * reaction.weight + 0.047 * reaction.catch);
+                hips += vec3(
+                    shift.x + reaction.plant * 0.039 * reaction.catch,
+                    -0.090 * reaction.weight - 0.061 * reaction.catch,
+                    shift.y,
+                );
                 (q, *rest + hips)
             } else {
                 let parent = *parent as usize;
@@ -487,6 +511,7 @@ impl Actor {
         }
         self.ground_feet(&mut pose, a, p, local);
         self.arms(&mut pose, a, p);
+        self.recover(&mut pose, reaction, stroke.weight, item);
         pose
     }
 }
@@ -506,9 +531,9 @@ impl Graphics {
         let stroke = a.action.cut(p, a.init);
         let grip = Quat::from_rotation_y(-p.yaw);
         let turn = Quat::from_rotation_x(p.pitch.clamp(-1.18, 1.18));
-        let ready = Quat::from_rotation_z(-0.58 + 0.045 * a.yaw_vel)
+        let ready = Quat::from_rotation_z(-0.58 + 0.045 * a.yaw_vel - 0.57 * stroke.wind)
             * Quat::from_rotation_x(
-                -0.58 + 0.21 * stroke.wind + 0.038 * a.stride_phase.cos() * a.smooth_vel.length(),
+                -0.58 + 0.96 * stroke.wind + 0.038 * a.stride_phase.cos() * a.smooth_vel.length(),
             );
         let guard = Quat::from_rotation_z(1.1) * Quat::from_rotation_x(-0.18);
         let sweep = vec3(
@@ -526,7 +551,10 @@ impl Graphics {
         } else {
             I.slerp(turn, 0.42) * ready.slerp(guard, a.action.guard).slerp(cut, stroke.weight)
         };
-        let rot = grip * local;
+        let recoil = Reaction::new(p, a);
+        let deflect = Quat::from_rotation_z(-0.22 * recoil.brace - 0.255 * recoil.twist)
+            * Quat::from_rotation_x(0.38 * recoil.lean.y - 0.14 * recoil.catch);
+        let rot = grip * I.slerp(deflect, 1. - stroke.weight) * local;
         self.weapon(at, rot, item, a.action.draw, 0.82);
         if item == 3 {
             self.line_to_float(at + rot * vec3(0., 0.82, -0.09), p)
@@ -635,6 +663,7 @@ mod tests {
         assert_eq!(a.air_blend, 0.);
         assert_eq!(a.smooth_vel, Vec2::ZERO);
         p.flash = 0.;
+        a.hit_age = a.hit_flight + 0.32;
         let end = Reaction::new(&p, &a);
         assert_eq!(end.rotation("Spine"), I);
         p.impact_time = 0.;
@@ -711,6 +740,47 @@ mod tests {
             }
             let right = actor.joint("RightFoot");
             let left = actor.joint("LeftFoot");
+            for launch in [0.258, 0.542, 0.658] {
+                for dir in [Vec3::Z, -Vec3::Z, Vec3::X, -Vec3::X] {
+                    let mut h = Hero::new(1, "Test".into(), 0);
+                    h.yaw = 0.;
+                    h.gear[0] = 1;
+                    let mut a = AnimState {
+                        hit_flight: launch,
+                        hit_direction: dir,
+                        hit_strength: 1.,
+                        catch_side: if dir.x != 0. { dir.x } else { dir.z },
+                        init: true,
+                        action: action::Action::rested(),
+                        ..Default::default()
+                    };
+                    let mut difference = 0.0f32;
+                    for frame in 1..60 {
+                        let age = frame as f32 / 60.;
+                        a.hit_age = age;
+                        h.impact_time = if age < launch { 0.02 } else { 0. };
+                        let pose = actor.pose(&clips, &h, &a, age);
+                        assert!(
+                            pose[left].1.x < pose[right].1.x,
+                            "crossed recovery feet {dir:?} {frame}"
+                        );
+                        difference = difference.max((pose[left].1.y - pose[right].1.y).abs());
+                        for (i, (_, parent, rest)) in actor.joints.iter().enumerate() {
+                            if *parent < 0 {
+                                continue;
+                            }
+                            let j = *parent as usize;
+                            assert!(pose[i].0.is_normalized() && pose[i].1.is_finite());
+                            let len = rest.distance(actor.joints[j].2);
+                            assert!((len - pose[i].1.distance(pose[j].1)).abs() < 0.0001);
+                        }
+                    }
+                    assert!(
+                        difference > 0.09,
+                        "missing recoil step {dir:?} {difference}"
+                    );
+                }
+            }
             for dir in [
                 Vec2::X,
                 -Vec2::X,

@@ -138,6 +138,6 @@ fn check_profile(launch:Launch)->f32{
          && a.score==Score::default() && b.score==Score::default());
  }
  let _=stop.send(());
- assert!(if launch==Launch::Low{peak>0.4 && peak<0.6}else{peak>1.0});
+ assert!(if launch==Launch::Low{peak>0.23 && peak<0.29}else{peak>1.0});
  peak
 }

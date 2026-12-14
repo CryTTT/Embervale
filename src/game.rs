@@ -21,6 +21,7 @@ const SPRINT:f32=1.3*WALK;
 pub const REACH:f32=3.0;
 pub const PLAYER_HALF_WIDTH:f32=0.3;
 const COMBAT_TICK:f32=1./20.;
+const LOW_IMPULSE:f32=0.17/COMBAT_TICK;
 #[derive(Clone,Copy,Default,Debug,Serialize,Deserialize,PartialEq,Eq)]
 pub enum Launch {
     #[default]
@@ -31,8 +32,8 @@ impl Launch {
     fn vertical(self, incoming:f32, grounded:bool, sprint:bool)->f32 {
         match self {
             // A single shallow hop, no sprint lift or upward relaunch during a combo.
-            Launch::Low if grounded => 0.26/COMBAT_TICK,
-            Launch::Low => incoming.min(0.26/COMBAT_TICK),
+            Launch::Low if grounded => LOW_IMPULSE,
+            Launch::Low => incoming.min(LOW_IMPULSE),
             Launch::Classic => (incoming*0.5+0.4/COMBAT_TICK).min(0.4/COMBAT_TICK)
                 + if sprint {0.1/COMBAT_TICK}else{0.},
         }
@@ -53,6 +54,7 @@ pub struct Hero{
  pub id:u32,pub name:String,pub skin:usize,pub pos:Vec3,pub vel:Vec3,pub kb:Vec3,pub yaw:f32,pub pitch:f32,pub hp:i32,pub gait:f32,pub attack:f32,pub flash:f32,pub charge:f32,pub blocking:bool,pub running:bool,pub spent:bool,pub low:f32,pub slot:usize,pub gear:[u8;9],pub input:Input,pub drop:Option<(Vec3,usize,u8,f32)>,pub crit:bool,
  pub enemy:u32,pub mode:usize,pub elapsed:f32,pub queue:bool,pub invite:u32,pub invite_t:f32,pub imode:usize,pub result:i8,pub bot:bool,
  #[serde(default)] pub level:Difficulty,
+ #[serde(default)] pub windup:f32,
  #[serde(skip)] brain:Option<Box<bot::Brain>>,
  #[serde(skip)] jump_pending:bool,
  #[serde(default)] pub airborne_motion:bool,
@@ -80,7 +82,7 @@ pub struct Hero{
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),brain:None,jump_pending:false,airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
+ Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),windup:0.,brain:None,jump_pending:false,airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low)}
@@ -194,6 +196,9 @@ impl Hero{
      self.intersection(target,self.yaw,self.pitch).is_some()
  }
  fn intersection(&self,target:&Hero,yaw:f32,pitch:f32)->Option<Vec3> {
+     // An AI swing must pass the ordinary ray check AND a shorter centre
+     // limit. Resolve on the live post-movement pose, even on a diagonal.
+     if self.bot && (target.pos-self.pos).xz().length_squared()>self.level.melee_limit().powi(2){return None}
      let origin=self.eye()-target.pos;
      let ray=look(yaw,pitch);
      let side=PLAYER_HALF_WIDTH+0.1;
@@ -696,6 +701,29 @@ mod tests {
     }
 
     #[test]
+    fn bot_melee_distance_is_shorter_in_every_direction_and_cannot_bypass_aim(){
+        let mut w=close_duel();
+        let (p,q)=w.p.split_at_mut(1);
+        let (attacker,target)=(&mut p[0],&mut q[0]);
+        attacker.pos=Vec3::ZERO;
+        for level in Difficulty::ALL{
+            attacker.level=level;
+            for j in 0..32{
+                let yaw=j as f32*std::f32::consts::TAU/32.;
+                let f=forward(yaw);
+                attacker.bot=true;
+                target.pos=f*(level.melee_limit()-0.001);
+                assert!(attacker.intersection(target,yaw,0.).is_some());
+                assert!(attacker.intersection(target,yaw+0.6,0.).is_none());
+                target.pos=f*(level.melee_limit()+0.001);
+                assert!(attacker.intersection(target,yaw,0.).is_none());
+                attacker.bot=false;
+                assert!(attacker.intersection(target,yaw,0.).is_some());
+            }
+        }
+    }
+
+    #[test]
     fn release_rearms_sprint_even_between_ticks() {
         let mut w=close_duel();
         let mut run=Input{z:1.,sprint:true,attack:true,..Default::default()};
@@ -990,7 +1018,7 @@ mod tests {
         w.p[1].input.jump=true;
         w.p[1].input.attack=true;
         w.update(STEP);
-        assert!((w.p[1].vel.y-5.2).abs()<0.001);
+        assert!((w.p[1].vel.y-LOW_IMPULSE).abs()<0.001);
         assert_eq!((w.p[0].combo,w.p[1].combo),(0,1));
     }
 
@@ -1013,7 +1041,7 @@ mod tests {
                 assert!(p.pos.x>1.);
                 assert_eq!(p.pos.y,0.);
                 if mode==Launch::Low {
-                    assert!(peak<0.60 && ticks<=48);
+                    assert!((0.24..0.29).contains(&peak) && ticks<=34);
                 } else {assert!(peak>1.)}
             }
         }

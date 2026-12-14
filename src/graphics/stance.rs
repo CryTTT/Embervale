@@ -123,6 +123,79 @@ impl Actor {
         }
     }
 
+    // A backward step has a leading heel and a trailing toe, even when
+    // movement input is zero. Place the first foot along the force vector,
+    // keep the knees apart and bring the other foot down during recovery.
+    pub(super) fn recover(&self, pose: &mut Skeleton, hit: Reaction, cut: f32, item: u8) {
+        if hit.weight < 0.0001 {
+            return;
+        }
+        let u = hit.travel;
+        let float = pulse(u, 0.45, 1.);
+        let reach = ramp(u, 0.085, 0.84);
+        for (name, sign) in [("RightFoot", 1.), ("LeftFoot", -1.)] {
+            let ankle = self.joint(name);
+            let rest = self.joints[ankle].2;
+            let lead = hit.plant * sign > 0.;
+            let along = if lead {
+                -0.04 + 0.335 * reach
+            } else {
+                -0.235 + 0.108 * reach
+            };
+            let lift = if lead {
+                0.102 * pulse(u, 0.26, 0.88)
+            } else {
+                0.188 * pulse(u, 0.58, 1.)
+            };
+            let step = hit.local * along;
+            let foot = vec3(
+                sign * (rest.x.abs() + 0.050 + 0.026 * float + step.x * sign).max(0.076),
+                rest.y + lift,
+                step.y + rest.z + sign * 0.021,
+            );
+            self.solve_limb(pose, ankle, foot, vec3(sign * 0.21, -0.08, -1.), hit.weight);
+            let roll = if lead {
+                0.11 * float - 0.21 * pulse(u, 0.82, 1.)
+            } else {
+                -0.52 * float
+            };
+            let intended = Quat::from_rotation_y(-sign * 0.145) * Quat::from_rotation_x(roll);
+            let q = pose[ankle].0;
+            self.rotate_subtree(pose, ankle, q.slerp(intended, hit.weight) * q.inverse());
+        }
+        // The off hand counterbalances the step. Keep a bow draw intact
+        // and give an ongoing counterattack priority over this adjustment.
+        let chest = pose[self.joint("Spine2")].1;
+        if item != 2 {
+            let target = chest
+                + vec3(
+                    -0.38 - 0.21 * float,
+                    -0.105 + 0.24 * float - 0.15 * hit.catch,
+                    -0.225 - 0.115 * hit.lean.y,
+                );
+            self.solve_limb(
+                pose,
+                self.joint("LeftHand"),
+                target,
+                vec3(-0.91, -1., 0.31),
+                hit.weight * 0.84,
+            );
+            let hand = chest
+                + vec3(
+                    0.27 + 0.14 * float,
+                    0.058 - 0.14 * hit.catch,
+                    -0.29 + 0.055 * hit.local.y,
+                );
+            self.solve_limb(
+                pose,
+                self.hand,
+                hand,
+                vec3(0.84, -1., 0.39),
+                hit.weight * 0.79 * (1. - cut),
+            );
+        }
+    }
+
     pub(super) fn arms(&self, pose: &mut Skeleton, a: &AnimState, p: &Hero) {
         let item = equipment(p);
         if item == 0 {
@@ -154,14 +227,18 @@ impl Actor {
                 0.053 + stroke.wind * 0.12 - 0.12 * stroke.travel,
                 -0.24 - stroke.force * 0.23,
             ));
-            let target = neutral.lerp(guard_pos, guard).lerp(cross, stroke.weight);
+            let wind = grip(vec3(0.37, 0.205, -0.106));
+            let target = neutral
+                .lerp(guard_pos, guard)
+                .lerp(wind, stroke.wind)
+                .lerp(cross, stroke.weight);
             let weight = (0.62 + guard * 0.26 - speed * 0.18) * (1. - a.air_blend * 0.43);
             self.solve_limb(
                 pose,
                 r,
                 target,
                 right_bend,
-                weight + stroke.weight * (0.86 - weight),
+                weight + stroke.weight.max(stroke.wind) * (0.91 - weight),
             );
             let counter = grip(vec3(-0.29, -0.24, -0.21 + stroke.weight * 0.29));
             self.solve_limb(

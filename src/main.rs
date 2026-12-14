@@ -123,6 +123,7 @@ fn input(mut state:NonSendMut<Client>){
          c.z=if (152..=171).contains(&frame){1.}else{0.};
      }
      c.attack=matches!(frame,60|148|181);
+     if frame>=195{c.z=0.;c.sprint=false;c.pitch=-0.26;}
      c.hold=(73..83).contains(&frame)||frame==110;
      return
  }
@@ -350,7 +351,18 @@ fn render(mut state:NonSendMut<Client>){
  u.fade();u.frame(315.,55.,650.,610.,NIGHT,GOLD);u.label(if me.enemy!=0&&s.net.is_some(){"Online duel in progress"}else{"Game menu"},640.,103.,40.,GOLD);
  s.settings.camera(u,360.,145.,&mut s.dragging,s.smoke);
  u.rect(360.,322.,560.,1.,0x6b5946);
- u.label(if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
+ if let Some(level)=s.actual.get(me.enemy).filter(|q|q.bot&&s.net.is_none()).map(|q|q.level) {
+     u.text("Difficulty",360.,349.,18.,CREAM,false);
+     for (i,diff) in Difficulty::ALL.into_iter().enumerate(){
+         if u.button(diff.label(),475.+112.*i as f32,330.,107.,38.,level==diff)
+           &&s.actual.set_practice_level(me.id,diff) {
+             s.settings.difficulty=diff;
+             if !s.smoke{s.settings.save()}
+         }
+     }
+ }else{
+     u.label(if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
+ }
  if u.button("Resume",446.,380.,388.,50.,true){s.panel=Panel::None}
  else if u.button("Toggle fullscreen",446.,444.,388.,49.,false){s.fullscreen()}
  else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,508.,388.,49.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
@@ -470,6 +482,7 @@ fn main(){
      assert!(s.visible.p.iter().any(|p|p.flash>0.3));
      get_screen_data().export_png("test-recoil.png");
  }
+ if frame==158{get_screen_data().export_png("test-catch.png");}
  if frame==165{get_screen_data().export_png("test-recover.png");}
  if frame==185{
      assert_eq!(s.actual.p[1].hp,88);
@@ -496,7 +509,18 @@ fn main(){
      get_screen_data().export_png("test-results.png");s.home();s.panel=Panel::Help;if !profile_test{s.settings.set_percent(65.)}
  }
  if frame==194{
-     get_screen_data().export_png("test-controls.png");break
+     get_screen_data().export_png("test-controls.png");
+     s.mode=2;s.settings.difficulty=Difficulty::Duelist;s.view=0;s.solo(true);
+     s.actual.p[1].waiting=false;s.actual.p[1].pos.z=4.14;
+ }
+ if frame==214{get_screen_data().export_png("test-windup.png");}
+ if frame==235{
+     assert!(s.actual.p[0].score.received.is_some());
+     get_screen_data().export_png("test-distance.png");
+     s.panel=Panel::Pause;
+ }
+ if frame==237{
+     get_screen_data().export_png("test-training.png");break
  }
  s.smoke_frame=frame+1;
  frame+=1

@@ -6,9 +6,9 @@ use std::collections::VecDeque;
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Difficulty {
     Rookie,
+    #[default]
     Duelist,
     Veteran,
-    #[default]
     Pro,
 }
 
@@ -22,6 +22,30 @@ impl Difficulty {
             Self::Pro => "Pro",
         }
     }
+    pub fn melee_limit(self) -> f32 {
+        match self {
+            Self::Rookie => 2.48,
+            Self::Duelist => 2.64,
+            Self::Veteran => 2.84,
+            Self::Pro => 2.90,
+        }
+    }
+    pub fn tell(self) -> f32 {
+        match self {
+            Self::Rookie => 0.202,
+            Self::Duelist => 0.174,
+            Self::Veteran => 0.141,
+            Self::Pro => 0.133,
+        }
+    }
+    fn recovery(self) -> f32 {
+        match self {
+            Self::Rookie => 0.210,
+            Self::Duelist => 0.19,
+            Self::Veteran => 0.139,
+            Self::Pro => 0.137,
+        }
+    }
     fn tuning(self) -> Tuning {
         match self {
             Self::Rookie => Tuning {
@@ -29,32 +53,32 @@ impl Difficulty {
                 turn: 3.7,
                 precision: 0.067,
                 predict: 0.12,
-                click: 0.35,
+                click: 0.57,
                 draw_pause: 1.04,
             },
             Self::Duelist => Tuning {
-                delay: 0.20,
-                turn: 6.3,
-                precision: 0.032,
-                predict: 0.51,
-                click: 0.18,
-                draw_pause: 0.54,
+                delay: 0.236,
+                turn: 4.1,
+                precision: 0.06,
+                predict: 0.32,
+                click: 0.42,
+                draw_pause: 0.86,
             },
             Self::Veteran => Tuning {
-                delay: 0.145,
-                turn: 9.4,
-                precision: 0.016,
-                predict: 0.78,
-                click: 0.112,
-                draw_pause: 0.32,
+                delay: 0.186,
+                turn: 5.2,
+                precision: 0.043,
+                predict: 0.52,
+                click: 0.31,
+                draw_pause: 0.62,
             },
             Self::Pro => Tuning {
-                delay: 0.10,
-                turn: 13.4,
-                precision: 0.008,
-                predict: 0.97,
-                click: 0.078,
-                draw_pause: 0.19,
+                delay: 0.176,
+                turn: 6.4,
+                precision: 0.036,
+                predict: 0.643,
+                click: 0.302,
+                draw_pause: 0.495,
             },
         }
     }
@@ -106,6 +130,10 @@ pub(super) struct Brain {
     strafe: f32,
     switch_at: f32,
     next_click: f32,
+    strike_at: Option<f32>,
+    warning: f32,
+    break_until: f32,
+    flank_until: f32,
     next_rod: f32,
     rod_until: f32,
     next_draw: f32,
@@ -134,6 +162,10 @@ impl Brain {
             strafe: 1.,
             switch_at: 0.,
             next_click: 0.,
+            strike_at: None,
+            warning: 0.,
+            break_until: 0.,
+            flank_until: 0.,
             next_rod: 0.,
             rod_until: 0.,
             next_draw: 0.,
@@ -167,9 +199,17 @@ impl Brain {
     fn decide(&mut self, me: &Hero, target: &Hero, dt: f32, launch: Launch) -> Input {
         let tuning = self.level.tuning();
         let rookie = self.level == Difficulty::Rookie;
+        let duelist = self.level == Difficulty::Duelist;
+        let veteran = self.level == Difficulty::Veteran;
         let expert = matches!(self.level, Difficulty::Veteran | Difficulty::Pro);
         let pro = self.level == Difficulty::Pro;
         let t = me.elapsed;
+        self.warning = 0.;
+        let stagger = me.flash > 0.5 - self.level.recovery();
+        if stagger {
+            self.strike_at = None;
+            self.block_until = 0.;
+        }
         if self.history.back().is_none_or(|s| t - s.time >= 1. / 48.) {
             self.history.push_back(Observation::see(target, t));
         }
@@ -222,7 +262,9 @@ impl Brain {
         }
         // Against repeated low-power shots, trade from outside their
         // effective range. A full draw is faster and much harder to sidestep.
+        let bow_limit = if pro && retreat { 30. } else { 21. };
         let counter = expert
+            && dist < bow_limit
             && me.mode == 0
             && bow_threat
             && t < self.approach_until
@@ -234,8 +276,12 @@ impl Brain {
             self.strafe = -self.strafe;
             self.switch_at = t + if rookie {
                 1.0 + self.rand() * 1.4
+            } else if duelist {
+                0.87 + self.rand() * 0.89
+            } else if veteran {
+                0.61 + self.rand() * 0.60
             } else {
-                0.33 + self.rand() * 0.58
+                0.44 + self.rand() * 0.54
             };
             if expert && incoming {
                 self.dodge_until = t + 0.39;
@@ -248,6 +294,19 @@ impl Brain {
         }
         let hit = me.combo > self.last_combo;
         self.last_combo = me.combo;
+        // Do not chain perfectly timed attacks without a chance to reset.
+        if hit && me.combo >= if expert { 3 } else { 2 } {
+            let relief = if pro {
+                0.68
+            } else if veteran {
+                0.85
+            } else {
+                1.05
+            };
+            self.break_until = t + relief + 0.16 * self.rand();
+            self.next_click = self.next_click.max(self.break_until);
+            self.strike_at = None;
+        }
         if hit && !rookie {
             // Release forward to hold spacing instead of driving into a counter
             // during the first tick after a connected sprint hit.
@@ -256,11 +315,20 @@ impl Brain {
                 self.block_until = t + 0.105;
             }
         }
-        if self.last_hurt < me.flash && !rookie {
-            self.strafe = -self.strafe;
-            self.switch_at = t + 0.42;
-            if expert && dist < 4. && !bow_threat {
-                self.feint_until = t + 0.095;
+        if self.last_hurt < me.flash && expert {
+            if !bow_threat && velocity.length_squared() < 0.64 && seen.swinging {
+                // Circle a stationary defender. Do not repeatedly walk into a
+                // fixed crosshair, or flip the strafe on every single impact.
+                if t >= self.flank_until {
+                    self.flank_until = t + 0.62;
+                    self.switch_at = t + 1.05;
+                }
+            } else {
+                self.strafe = -self.strafe;
+                self.switch_at = t + 0.42;
+                if dist < 4. && !bow_threat {
+                    self.feint_until = t + 0.095;
+                }
             }
         }
         self.last_hurt = me.flash;
@@ -268,6 +336,7 @@ impl Brain {
             || counter
             || (me.mode == 0
                 && !rush
+                && (!bow_threat || dist < bow_limit)
                 && ((me.weapon() == 2 && me.charge > 0. && dist > 5.6)
                     || (t < 1.5 && self.cast_opening && dist > 8.8 && self.next_draw == 0.)
                     || (t >= self.next_draw && dist > if pro { 13.0 } else { 16.0 })));
@@ -283,7 +352,7 @@ impl Brain {
             && me.rod_delay <= 0.
         {
             self.rod_until = t + (dist / 20.).min(0.32);
-            self.next_rod = t + 1.12 + self.rand() * 0.63;
+            self.next_rod = t + (if pro { 1.9 } else { 3.25 }) + self.rand() * 1.04;
         }
         let rod = me.mode == 0 && !use_bow && dist > 3.55 && t < self.rod_until;
         let slot = if rod {
@@ -302,7 +371,14 @@ impl Brain {
         } else {
             0.
         };
-        let mut aim = off + velocity * flight * tuning.predict;
+        let lead = if pro && retreat && counter {
+            // Give a runner in open space more lead. A change of direction
+            // will still beat the prediction because observations are delayed.
+            0.90
+        } else {
+            tuning.predict
+        };
+        let mut aim = off + velocity * flight * lead;
         aim.y += 1.16 - seen.low - (1.62 - me.low);
         if use_bow {
             aim.y += 10. * flight * flight;
@@ -316,7 +392,8 @@ impl Brain {
         let pitch = aim.y.atan2(aim.xz().length()) + tuning.precision * 0.55 * (t * 3.7).cos();
         let delta = yaw - me.yaw;
         let turn = delta.sin().atan2(delta.cos());
-        let turn_speed = tuning.turn * dt;
+        let committed = self.strike_at.is_some_and(|when| when - t < 0.095);
+        let turn_speed = tuning.turn * dt * if committed { 0.40 } else { 1. };
         let change = turn.clamp(-turn_speed, turn_speed);
         let facing = me.yaw + change;
         let mut c = Input {
@@ -345,9 +422,24 @@ impl Brain {
             } else {
                 0.
             };
-            c.x = self.strafe * if rookie { 0.52 } else { 1. };
+            c.x = self.strafe
+                * if rookie {
+                    0.4
+                } else if duelist {
+                    0.55
+                } else if veteran {
+                    0.76
+                } else {
+                    0.92
+                };
             if counter {
-                c.z = if dist < 14. { -0.65 } else { 0. };
+                c.z = if dist < 14. {
+                    -0.65
+                } else if dist > 18. {
+                    1.
+                } else {
+                    0.
+                };
             }
             if expert
                 && (incoming
@@ -362,7 +454,8 @@ impl Brain {
             let reset = t < self.reset_until;
             let circle = dist < 4.6;
             let dodge = expert && bow_threat && (seen.draw > 0.22 || self.dodge_until > t);
-            let push = dist > 2.57 + self.distance_bias || (bow_threat && dist > 1.72);
+            let push = dist > self.level.melee_limit() - 0.58 + self.distance_bias * 0.58
+                || (bow_threat && dist > 1.72);
             c.z = if reset {
                 0.
             } else if t < self.feint_until || dist < 1.58 {
@@ -374,9 +467,19 @@ impl Brain {
             };
             c.x = self.strafe
                 * if rookie {
-                    0.21
+                    0.29
+                } else if duelist {
+                    if circle {
+                        0.46
+                    } else {
+                        0.18
+                    }
                 } else if circle || dodge {
-                    1.
+                    if veteran {
+                        0.76
+                    } else {
+                        0.78
+                    }
                 } else if rod {
                     0.37
                 } else {
@@ -396,7 +499,7 @@ impl Brain {
                     self.block_until = self.block_until.max(t + 0.11);
                 }
             }
-            if !rookie && dist < 3.9 && seen.hurt > age + 0.20 && !bow_threat {
+            if expert && dist < 3.9 && seen.hurt > age + 0.20 && !bow_threat {
                 // After a launch, keep the target just within the next approach.
                 c.z = if dist < 2.95 { -0.85 } else { 0. };
             }
@@ -414,13 +517,12 @@ impl Brain {
                     self.next_jump = t + 0.65;
                 }
             }
-            // Estimate the near face of the selection box from the delayed pose.
-            // Diagonal approaches can reach a corner before a straight approach.
-            let toward = forward(facing);
-            let face = (0.4 / toward.x.abs().max(toward.z.abs()).max(0.01)).min(0.56);
-            let reach = REACH * c.pitch.cos() + face;
-            let step = (me.vel + me.kb - velocity).dot(toward) * dt;
-            let ready = dist - step <= reach - 0.012;
+            // Begin a visible swing from delayed observations. A miss stays a
+            // miss even if the target comes back into range during the recovery.
+            let closing = (me.vel + me.kb - velocity)
+                .dot(forward(facing))
+                .clamp(0., 7.);
+            let ready = dist <= self.level.melee_limit() + closing * self.level.tell() * 0.72;
             let commit_guard = rush
                 && pro
                 && bow_threat
@@ -431,16 +533,23 @@ impl Brain {
             if rod {
                 c.hold = aligned;
             } else if !commit_guard
-                && (if expert { ready } else { dist < 3.46 })
+                && !stagger
+                && self.strike_at.is_none()
+                && ready
                 && aligned
                 && t >= self.next_click
                 && (!rookie || t % 2.85 < 1.32)
             {
-                c.attack = true;
-                self.next_click = t + tuning.click * (0.89 + self.rand() * 0.24);
+                self.strike_at = Some(t + self.level.tell());
+                self.next_click = t + tuning.click * (0.89 + self.rand() * 0.32);
             }
-            if !rod && !c.attack {
-                if pro && !bow_threat && seen.swinging && dist < 3.68 && t < self.next_click - 0.014
+            if !rod && !c.attack && self.strike_at.is_none() {
+                if pro
+                    && !bow_threat
+                    && seen.swinging
+                    && dist < 3.1
+                    && t < self.next_click - 0.065
+                    && (t * 1.37 + self.distance_bias).fract() < 0.30
                 {
                     self.block_until = self.block_until.max(t + 0.027);
                 }
@@ -476,12 +585,78 @@ impl Brain {
         if rush && dist < 3.55 && bow_threat && me.running && !c.attack {
             c.z = 0.; // Drop sprint once, to keep a stationary archer within reach.
         }
-        c.sprint = c.z > 0. && !c.hold && (!rookie || dist > 5.) && !(rush && dist < 3.7);
+        if let Some(when) = self.strike_at {
+            c.slot = 0;
+            c.hold = false;
+            c.jump = false;
+            c.x *= if pro { 0.64 } else { 0.48 };
+            if t + 0.00001 >= when {
+                c.attack = true;
+                self.strike_at = None;
+            } else {
+                self.warning = (1. - (when - t) / self.level.tell()).clamp(0.001, 1.);
+            }
+        }
+        if t < self.break_until && !use_bow {
+            c.z = if dist < 2.6 { -0.38 } else { 0. };
+            c.x *= 0.43;
+            c.hold = false;
+            c.jump = false;
+        }
+        if stagger && !use_bow {
+            c.attack = false;
+            c.hold = false;
+            c.jump = false;
+            c.z = if dist > 2.05 && t >= self.break_until && aligned {
+                if rookie {
+                    0.72
+                } else if duelist {
+                    0.68
+                } else {
+                    1.
+                }
+            } else {
+                0.
+            };
+            c.x *= if pro { 0.25 } else { 0.34 };
+        }
+        if t < self.flank_until && !use_bow && !bow_threat && t >= self.break_until {
+            c.x = self.strafe;
+            c.z = if dist > 2.45 { 0.69 } else { 0. };
+            c.hold = false;
+        }
+        // Near the player, walk on easier levels. Explicitly leave the
+        // sprint state before entering the final approach.
+        let walk_in = (rookie && dist < 5.) || (duelist && dist < 4.0);
+        if walk_in && me.running {
+            c.z = 0.;
+        }
+        c.sprint = c.z > 0. && !c.hold && !walk_in && !(rush && dist < 3.7);
         c
     }
 }
 
 impl World {
+    pub fn set_practice_level(&mut self, id: u32, level: Difficulty) -> bool {
+        let Some(owner) = self.get(id) else {
+            return false;
+        };
+        let Some(j) = self.at(owner.enemy) else {
+            return false;
+        };
+        let p = &mut self.p[j];
+        if !p.bot || p.enemy != id || p.result != 0 || p.level == level {
+            return false;
+        }
+        p.level = level;
+        p.windup = 0.;
+        p.strike = None;
+        let mut brain = Brain::new(level, p.id.wrapping_mul(2654435761) ^ self.time.to_bits());
+        brain.next_click = p.elapsed + level.tuning().delay;
+        p.brain = Some(Box::new(brain));
+        true
+    }
+
     // Collect intents before applying them to preserve simultaneous trades.
     pub(super) fn drive_bots(&mut self, dt: f32) {
         let mut controls = Vec::new();
@@ -496,6 +671,7 @@ impl World {
                 .take()
                 .unwrap_or_else(|| Box::new(Brain::new(self.p[i].level, self.p[i].id)));
             let c = brain.decide(&self.p[i], &self.p[j], dt, self.launch);
+            self.p[i].windup = brain.warning;
             self.p[i].brain = Some(brain);
             controls.push((self.p[i].id, c));
         }
@@ -514,6 +690,8 @@ mod tests {
         Still,
         FixedClicks,
         TrackClicks,
+        Casual,
+        Strafe,
         ForwardClicks,
         FullBow,
         KiteBow,
@@ -556,7 +734,7 @@ mod tests {
     fn run(level: Difficulty, drill: Drill, launch: Launch, seeds: u32) -> Stats {
         let mode = match drill {
             Drill::BowDuel => 1,
-            Drill::FixedClicks | Drill::TrackClicks | Drill::ForwardClicks => 2,
+            Drill::FixedClicks | Drill::TrackClicks | Drill::ForwardClicks | Drill::Casual => 2,
             _ => 0,
         };
         let mut stats = Stats::default();
@@ -569,6 +747,8 @@ mod tests {
             let mut sum = 0.;
             let mut previous = 0;
             let mut reset = 0;
+            let mut observations = VecDeque::new();
+            let mut look_angle = 0.0_f32;
             for tick in 0..120 * 75 {
                 let p = &w.p[0];
                 let q = &w.p[1];
@@ -582,6 +762,36 @@ mod tests {
                 };
                 match drill {
                     Drill::Still => {}
+                    Drill::Casual | Drill::Strafe => {
+                        // A slower reaction and 5-6 clicks per second. Track the
+                        // opponent's previous pose without perfect frame-by-frame aim.
+                        let advanced = matches!(drill, Drill::Strafe);
+                        let skill = (seed % 8) as f32 / 7.;
+                        observations.push_back(q.pos);
+                        let delay = if advanced { 14 } else { 24 } + (5. - skill * 5.) as usize;
+                        if observations.len() > delay {
+                            observations.pop_front();
+                        }
+                        let d = observations[0] - p.pos;
+                        let target = d.x.atan2(-d.z)
+                            + (0.045 + (1. - skill) * 0.06)
+                                * (tick as f32 * 0.039 + seed as f32).sin();
+                        let diff = target - look_angle;
+                        let step = if advanced { 0.057 } else { 0.037 };
+                        look_angle += diff.sin().atan2(diff.cos()).clamp(-step, step);
+                        c.yaw = look_angle;
+                        c.pitch = if advanced {
+                            ((d.y - 0.46) / d.xz().length().max(0.3)).atan()
+                        } else {
+                            -0.11
+                        };
+                        c.attack = (tick + seed as i32) % (if advanced { 19 } else { 24 }) == 0;
+                        c.z = if range > 2.2 { 1. } else { 0. };
+                        c.sprint = advanced || range > 4.;
+                        if advanced {
+                            c.x = if tick % 164 < 82 { 0.74 } else { -0.74 };
+                        }
+                    }
                     Drill::FixedClicks | Drill::TrackClicks | Drill::ForwardClicks => {
                         c.attack = tick % 8 == 0;
                         if matches!(drill, Drill::FixedClicks) {
@@ -678,6 +888,77 @@ mod tests {
     }
 
     #[test]
+    fn changing_level_preserves_round_and_never_changes_a_human() {
+        let mut w = spar(2, Difficulty::Pro, 4);
+        for _ in 0..144 {
+            w.update(STEP);
+        }
+        w.p[1].hp = 73;
+        let before = (w.p[1].hp, w.p[1].pos, w.p[1].elapsed);
+        assert!(w.set_practice_level(1, Difficulty::Duelist));
+        assert_eq!(w.p[1].level, Difficulty::Duelist);
+        assert_eq!((w.p[1].hp, w.p[1].pos, w.p[1].elapsed), before);
+        w.p[1].bot = false;
+        assert!(!w.set_practice_level(1, Difficulty::Rookie));
+    }
+    #[test]
+    fn each_sword_hit_is_preceded_by_a_visible_windup_and_uses_the_current_range() {
+        for level in Difficulty::ALL {
+            let mut w = spar(2, level, 3);
+            w.act(1, Cmd::Controls(Input::default()));
+            let mut shown = 0.;
+            let mut count = 0;
+            for _ in 0..120 * 55 {
+                let prev = w.p[0].hp;
+                w.update(STEP);
+                if w.p[0].hp < prev {
+                    let (_, cm) = w.p[0].score.received.expect("Missing reach readout");
+                    let d = (w.p[0].pos - w.p[1].pos).xz().length();
+                    assert!(d <= level.melee_limit() + 0.0001 && d < REACH);
+                    assert!((d * 100. - cm as f32).abs() <= 0.51);
+                    assert!(
+                        shown + STEP >= level.tell(),
+                        "{level:?} hit before windup {shown}"
+                    );
+                    count += 1;
+                }
+                if w.p[1].windup > 0. {
+                    shown += STEP;
+                } else {
+                    shown = 0.;
+                }
+                if w.p[0].result != 0 {
+                    break;
+                }
+            }
+            assert!(count >= 10, "{level:?} cannot punish a stationary target");
+        }
+    }
+    #[test]
+    fn practice_ladder() {
+        let mut last = [-110; 2];
+        for level in Difficulty::ALL {
+            for drill in [Drill::Casual, Drill::Strafe] {
+                let s = run(level, drill, Launch::Low, 20);
+                println!("{level:?} {drill:?}: {}W {}L, bot health margin {}, {:.1}s, peak combo {}, landed {:.1}",s.wins,s.losses,s.remaining,s.elapsed,s.combo,s.hits as f32/20.);
+                assert!(s.elapsed > 5. && s.wins + s.losses >= 18);
+                let i = matches!(drill, Drill::Strafe) as usize;
+                assert!(
+                    s.remaining > last[i] + 5,
+                    "lost progression for {level:?} {drill:?}"
+                );
+                last[i] = s.remaining;
+                match level {
+                    Difficulty::Rookie => assert!(s.losses >= 17),
+                    Difficulty::Duelist => assert!(s.losses >= 14 && s.remaining <= -18),
+                    Difficulty::Veteran => assert!(s.losses >= 7),
+                    Difficulty::Pro => assert!(s.wins >= 3 && s.losses >= 1),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn rematch_restores_the_selected_practice_level_and_fair_start() {
         for level in Difficulty::ALL {
             let mut w = spar(0, level, 7);
@@ -732,7 +1013,21 @@ mod tests {
                     "{launch:?} {drill:?}: {}W {}L {:+} HP in {:.1}s, combo {}, {} attacks landed",
                     s.wins, s.losses, s.remaining, s.elapsed, s.combo, s.hits
                 );
-                assert!(s.wins >= 10, "Pro {launch:?} {drill:?}: {s:?}");
+                // Perfect pre-aim at 15 CPS should beat a shorter sword at the
+                // edge of range. Test counterplay without requiring a win by reach.
+                assert!(
+                    s.wins + s.losses >= 14,
+                    "Unfinished {launch:?} {drill:?}: {s:?}"
+                );
+                if matches!(
+                    drill,
+                    Drill::BowDuel | Drill::QuickBow | Drill::FullBow | Drill::KiteBow
+                ) {
+                    assert!(
+                        s.hits >= 16 && s.switches + s.strafes > 0,
+                        "Pro {launch:?} {drill:?}: {s:?}"
+                    );
+                }
             }
         }
     }
@@ -755,7 +1050,9 @@ mod tests {
                   difficulty.label(),s.wins,s.losses,s.remaining,s.elapsed,s.combo,s.casts,s.guards,s.sprint_hits,s.hits,s.jumps);
                 assert!(s.avg_distance.is_finite() && (s.hits > 0 || s.losses == 8));
                 if difficulty == Difficulty::Pro {
-                    assert!(s.wins >= 5, "Pro {drill:?}: {s:?}");
+                    if matches!(drill, Drill::Still | Drill::FixedClicks) {
+                        assert!(s.wins >= 5, "Pro {drill:?}: {s:?}");
+                    }
                     if matches!(drill, Drill::Adaptive) {
                         assert!(s.casts > 0 && s.guards > 0 && s.strafes > 0 && s.sprint_hits > 0);
                     }
