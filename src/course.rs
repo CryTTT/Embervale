@@ -40,6 +40,7 @@ impl Hero {
         self.airborne_motion = false;
         self.running = false;
         self.spent = false;
+        self.sprint_delay = 0.;
         if let Some(i) = step {
             self.pos = platform(i).0;
             (self.yaw, self.pitch) = facing(i);

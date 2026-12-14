@@ -13,12 +13,12 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
 struct Client{
  ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
- controls:Input,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,double:bool,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,just_chat:bool,server_ip:String
+ controls:Input,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui::image(include_bytes!("../assets/keep/stone_floor.png")));
- Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,double:false,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
+ Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
@@ -82,7 +82,7 @@ fn input(mut state:NonSendMut<Client>){
      s.controls.yaw=me.id as f32*2.4+std::f32::consts::PI;s.controls.pitch=-0.06;
  }
  s.panel=Panel::None;
- s.mode=if me.enemy!=0{me.mode}else{s.mode};s.mouse.reset();s.acc=0.;s.fov=0.;s.last_w=-1.;s.double=false;s.local_swing=0.;
+ s.mode=if me.enemy!=0{me.mode}else{s.mode};s.mouse.reset();s.acc=0.;s.fov=0.;s.last_w=-1.;s.local_swing=0.;
  }
  if me.result!=0{s.panel=Panel::None}
  if is_key_pressed(K::Escape)&&me.result==0{
@@ -134,9 +134,8 @@ fn input(mut state:NonSendMut<Client>){
  let keyboard=vec2(axis(K::Right,K::Left)*2.5,axis(K::Up,K::Down)*1.92);
  aim::turn(c,delta,view.radians_per_count(),keyboard*s.dt);
  c.z=axis(K::W,K::S);c.x=axis(K::D,K::A);
- if is_key_pressed(K::W){s.double=get_time()-s.last_w<0.35;s.last_w=get_time()}
- if !is_key_down(K::W){s.double=false}
- c.sprint=s.double||is_key_down(K::LeftControl)||(view.sprint_j&&is_key_down(K::J));c.shift=is_key_down(K::LeftShift);
+ if is_key_pressed(K::W){c.tapped=get_time()-s.last_w<0.35;s.last_w=if c.tapped{-1.}else{get_time()}}
+ c.sprint=is_key_down(K::LeftControl)||(view.sprint_j&&is_key_down(K::J));c.shift=is_key_down(K::LeftShift);
  c.jump|=is_key_pressed(K::Space)||is_key_down(K::Space);c.attack|=is_mouse_button_pressed(MouseButton::Left)||(!view.sprint_j&&is_key_pressed(K::J));
  c.hold=is_mouse_button_down(MouseButton::Right)||is_key_down(K::K);c.drop|=is_key_pressed(K::Q);
  for (j,key) in KEYS.iter().enumerate(){if is_key_pressed(*key){c.slot=j}}
@@ -157,7 +156,7 @@ fn simulation(mut state:NonSendMut<Client>){
  let send=s.net.is_none()||get_time()>=s.next_send||s.controls.attack||s.controls.drop||edge;
  if send{
  s.cmd(Cmd::Controls(s.controls));s.next_send=get_time()+0.014;
- s.controls.attack=false;s.controls.drop=false;s.controls.jump=false;
+ s.controls.attack=false;s.controls.drop=false;s.controls.jump=false;s.controls.tapped=false;
  }
  if s.net.is_none()&&s.panel!=Panel::Pause{
  s.acc+=s.dt;while s.acc>=STEP{s.actual.update(STEP);s.acc-=STEP}

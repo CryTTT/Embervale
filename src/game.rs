@@ -44,7 +44,7 @@ pub const STEP:f32=1.0/120.;
 pub fn forward(y:f32)->Vec3{vec3(y.sin(),0.,-y.cos())}
 pub fn look(y:f32,p:f32)->Vec3{forward(y)*p.cos()+Vec3::Y*p.sin()}
 #[derive(Clone,Copy,Serialize,Deserialize,Default,Debug)]
-pub struct Input{pub x:f32,pub z:f32,pub yaw:f32,pub pitch:f32,pub sprint:bool,pub shift:bool,pub jump:bool,pub attack:bool,pub hold:bool,pub slot:usize,pub drop:bool}
+pub struct Input{pub x:f32,pub z:f32,pub yaw:f32,pub pitch:f32,pub sprint:bool,#[serde(default)]pub tapped:bool,pub shift:bool,pub jump:bool,pub attack:bool,pub hold:bool,pub slot:usize,pub drop:bool}
 #[derive(Clone,Serialize,Deserialize,Debug)]
 pub struct Hero{
  pub id:u32,pub name:String,pub skin:usize,pub pos:Vec3,pub vel:Vec3,pub kb:Vec3,pub yaw:f32,pub pitch:f32,pub hp:i32,pub gait:f32,pub attack:f32,pub flash:f32,pub charge:f32,pub blocking:bool,pub running:bool,pub spent:bool,pub low:f32,pub slot:usize,pub gear:[u8;9],pub input:Input,pub drop:Option<(Vec3,usize,u8,f32)>,pub crit:bool,
@@ -55,6 +55,7 @@ pub struct Hero{
  #[serde(default)] pub airborne_motion:bool,
  #[serde(default)] pub takeoff:f32,
  #[serde(default)] pub fall_step:f32,
+ #[serde(default)] pub sprint_delay:f32,
  #[serde(default)] pub rematch:bool,
  #[serde(skip)] last_damage:i32,
  #[serde(skip)] recovery:f32,
@@ -74,7 +75,7 @@ pub struct Hero{
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),brain:None,jump_pending:false,airborne_motion:false,takeoff:0.,fall_step:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.}
+ Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),brain:None,jump_pending:false,airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low)}
@@ -82,8 +83,15 @@ impl Hero{
  pub fn walk(&mut self,dt:f32){
  let c=self.input;self.yaw=c.yaw;self.pitch=c.pitch;
  let grounded=self.course.map_or(self.pos.y<=0.001,|i|self.on_course_ground(i));
- if c.z<=0.||c.shift||self.blocking||self.charge>0.{self.running=false;self.spent=false}
- else if c.sprint&&!self.spent{self.running=true}
+ // Holding the physical sprint key requests sprint again on the next
+ // 20 Hz tick. Double-forward is a single edge, consumed even on a miss.
+ self.sprint_delay=(self.sprint_delay-dt).max(0.);
+ self.input.tapped=false;
+ if c.z<0.8||c.shift||self.blocking||self.charge>0.{
+     self.running=false;self.spent=false;self.sprint_delay=0.;
+ }else if (c.sprint&&self.sprint_delay<1e-6)||(c.tapped&&!self.spent&&grounded){
+     self.running=true;self.spent=false;
+ }
  self.low+=((if c.shift{0.24}else{0.})-self.low)*(1.-(-18.*dt).exp());
  // Treat a 20 Hz movement step as accelerate, travel, then retain a
  // fraction of the velocity. Interpolate that recurrence analytically so
@@ -102,16 +110,24 @@ impl Hero{
  self.airborne_motion=airborne;
  let speed=if self.running{SPRINT}else{WALK};
  let speed=if airborne {speed*(0.02*INPUT_SCALE/(1.-AIR_DRAG)/COMBAT_TICK/WALK)}else{speed};
- let factor=if self.blocking||self.charge>0.{0.2}else if c.shift{0.3}else{1.};
+ let factor=if self.blocking||self.charge>0.{0.2}else{1.}
+     * if c.shift{0.3}else{1.};
  let forward=forward(c.yaw).xz();
  let right=vec2(-forward.y,forward.x);
- let want=(forward*c.z+right*c.x).clamp_length_max(1.)*(speed*factor);
+ // Apply sneak and use-item reductions to each input BEFORE limiting the
+ // vector. Full keys move at 0.98, while a diagonal reaches the unit cap.
+ let axes=vec2(c.x,c.z)*(INPUT_SCALE*factor);
+ let scaled=axes.clamp_length_max(1.);
+ let want=(forward*scaled.y+right*scaled.x)*(speed/INPUT_SCALE);
  let boost=if jumping&&self.running {forward*(0.2/COMBAT_TICK)}else{Vec2::ZERO};
  let v=(self.vel.xz()*old_drag+boost)/drag;
  let fraction=dt/COMBAT_TICK;
  let retain=drag.powf(fraction);
- let next=want+(v-want)*retain;
+ let mut next=want+(v-want)*retain;
  let travel=want*dt+(v-want)*(COMBAT_TICK*drag*(1.-retain)/(1.-drag));
+ for axis in 0..2 {
+    if want[axis].abs()<1e-6 && (next[axis]*drag*COMBAT_TICK).abs()<0.005{next[axis]=0.;}
+ }
  self.vel.x=next.x;self.vel.z=next.y;
  let before=self.pos;
  self.pos+=travel.extend(0.).xzy();
@@ -278,7 +294,9 @@ impl World{
  if c.z<=0. || c.shift || (c.hold && matches!(p.gear[c.slot],1|2)) {
      p.running=false;
      p.spent=false;
+     p.sprint_delay=0.;
  }
+ if c.z>=0.8 {c.tapped|=p.input.tapped;}
  p.cast|=c.hold && !p.input.hold && p.gear[c.slot]==3;
  p.jump_pending|=c.jump;
  // Keep the first click's view and hotbar selection even if another packet
@@ -434,7 +452,8 @@ impl World{
      hits.push((q.id,dir,damage,p.running.then(||forward(click.yaw)),crit));
      if p.running {
          let p=&mut self.p[i];
-         p.running=false;p.spent=true;p.vel.x*=0.6;p.vel.z*=0.6;
+         p.running=false;p.spent=true;p.sprint_delay=COMBAT_TICK;
+         p.vel.x*=0.6;p.vel.z*=0.6;p.kb.x*=0.6;p.kb.z*=0.6;
      }
  }
  let ps=&self.p;
@@ -692,6 +711,39 @@ mod tests {
     }
 
     #[test]
+    fn held_sprint_and_double_tap_rearm_differently() {
+        for held in [false,true]{
+            let mut w=close_duel();
+            let click=Input{z:1.,sprint:held,tapped:!held,attack:true,..Default::default()};
+            w.act(1,Cmd::Controls(click));
+            w.update(STEP);
+            assert!(w.p[0].spent&&!w.p[0].running);
+            for _ in 0..5{w.update(STEP);}
+            assert!(!w.p[0].running);
+            w.update(STEP);
+            assert_eq!(w.p[0].running,held);
+            for _ in 0..12{w.update(STEP);}
+            assert_eq!(w.p[0].running,held);
+        }
+    }
+
+    #[test]
+    fn slowed_strafe_and_braking_use_the_input_scale_before_the_cap(){
+        let mut h=Hero::new(1,"".into(),0);
+        h.pos=Vec3::ZERO;
+        h.input=Input{x:1.,z:1.,shift:true,..Default::default()};
+        h.blocking=true;
+        for _ in 0..6{h.walk(STEP);}
+        assert!((h.pos.x-0.098*0.3*0.2).abs()<0.00005);
+        assert!((h.pos.z+0.098*0.3*0.2).abs()<0.00005);
+        h.input=Input{z:1.,..Default::default()};h.blocking=false;
+        for _ in 0..120{h.walk(STEP);}
+        h.input.z=0.;
+        for _ in 0..42 {h.walk(STEP);}
+        assert_eq!(h.vel,Vec3::ZERO);
+    }
+
+    #[test]
     fn holding_guard_requires_release_to_attack_again() {
         let mut w=close_duel();
         for attack in [false,true] {
@@ -770,7 +822,8 @@ mod tests {
                 h.pos=Vec3::ZERO;
                 h.input=Input{x,z:1.,sprint,..Default::default()};
                 for _ in 0..120 {h.walk(STEP)}
-                assert!((h.vel.length()-speed).abs()<0.001);
+                let expected=if x==0.{speed}else{speed/0.98};
+                assert!((h.vel.length()-expected).abs()<0.001);
             }
         }
     }

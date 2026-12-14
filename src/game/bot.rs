@@ -249,8 +249,8 @@ impl Brain {
         let hit = me.combo > self.last_combo;
         self.last_combo = me.combo;
         if hit && !rookie {
-            // Briefly release forward after a connected hit. Holding sprint through
-            // the entire exchange does not restore the sprint impulse.
+            // Release forward to hold spacing instead of driving into a counter
+            // during the first tick after a connected sprint hit.
             self.reset_until = t + if pro { 0.058 } else { 0.095 };
             if expert && !bow_threat && dist < 3.3 {
                 self.block_until = t + 0.105;
