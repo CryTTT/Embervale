@@ -116,6 +116,10 @@ pub fn online(launch: Launch, name: String, skin: usize) -> (Host, Link) {
     server::online(launch, name, skin, false)
 }
 
+pub fn valid_invite(code: &str) -> bool {
+    invite::decode(code).is_ok()
+}
+
 pub fn join_invite(code: &str, name: String, skin: usize) -> Result<Link, &'static str> {
     join(code, name, skin, false)
 }

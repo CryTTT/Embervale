@@ -175,11 +175,14 @@ impl Ui {
         if action("Sky Trail", x + 207., 580., 155., 43., false) {
             event = 11
         }
-        if action("Host server", 850., 34., 154., 43., false) {
+        if action("Host online", 748., 34., 166., 43., true) {
             event = 3
         }
-        if action("Join server", 1014., 34., 154., 43., false) {
+        if action("Join online", 924., 34., 158., 43., false) {
             event = 4
+        }
+        if action("LAN", 1092., 34., 76., 43., false) {
+            event = 17
         }
         if action("F11", 1178., 34., 62., 43., false) {
             event = 5

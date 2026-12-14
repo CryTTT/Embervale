@@ -1,5 +1,5 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
-mod brand;mod aim;mod playtest;mod settings;mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
+mod online;mod brand;mod aim;mod playtest;mod settings;mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
 use macroquad::prelude::*;
 use macroquad::camera::Camera;
 use bevy::prelude::{App,Plugin,Update,IntoSystemConfigs,NonSendMut,Commands,Entity,Component,Query};
@@ -9,7 +9,7 @@ use graphics::{Graphics,color};
 use KeyCode as K;
 const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key8,K::Key9];
 #[derive(PartialEq,Clone,Copy)]
-enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
+enum Panel{Home,None,Help,Name,Connect,Lan,Share,Wait,Pause,Chat,Inventory,Players}
 struct Client{
  ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<net::Host>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
  controls:Input,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,audio_events:Vec<audio::Cue>,just_chat:bool,server_ip:String
@@ -22,11 +22,11 @@ impl Client{
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{link.send(cmd);}else{self.actual.act(self.id,cmd)}}
  fn home(&mut self){
- self.net=None;self.host=None;
+ self.net=None;self.host=None;self.buf.clear();self.server_ip.clear();self.next_send=0.;
  self.actual=World::default();self.visible=World::default();self.panel=Panel::Home;self.prev_enemy=u32::MAX;self.error.clear();self.controls=Input::default();self.until=0.;
  }
  fn solo(&mut self,duel:bool){self.home();self.actual.launch=self.settings.launch;self.actual.time=if self.smoke{0.076}else{get_time() as f32};self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Practice(self.mode,self.settings.difficulty))}}
- fn online(&mut self,host:bool){
+ fn direct(&mut self,host:bool){
  self.home();
  if host{
  self.server_ip=std::net::UdpSocket::bind("0.0.0.0:0").ok().and_then(|sock|{
@@ -80,7 +80,7 @@ fn input(mut state:NonSendMut<Client>){
  }else if relocated && me.enemy==0{
      s.controls.yaw=me.id as f32*2.4+std::f32::consts::PI;s.controls.pitch=-0.06;
  }
- s.panel=Panel::None;
+ s.panel=if s.prev_enemy==u32::MAX && s.hosting_room(){Panel::Share}else{Panel::None};
  s.mode=if me.enemy!=0{me.mode}else{s.mode};s.mouse.reset();s.acc=0.;s.fov=0.;s.last_w=-1.;s.local_swing=0.;
  }
  if me.result!=0{s.panel=Panel::None}
@@ -91,6 +91,7 @@ fn input(mut state:NonSendMut<Client>){
  if s.panel==Panel::None&&me.invite==0&&me.result==0{
  if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
  else if is_key_pressed(K::E){s.panel=Panel::Inventory}
+ else if me.enemy==0&&s.hosting_room()&&is_key_pressed(K::I){s.panel=Panel::Share;s.until=0.}
  else if me.enemy==0&&is_key_pressed(K::P){s.panel=Panel::Players}
  else if me.enemy==0&&is_key_pressed(K::F){
  let nearest=s.actual.p.iter().filter(|p|p.id!=s.id&&p.enemy==0&&p.pos.distance(me.pos)<4.).min_by(|a,b|a.pos.distance(me.pos).total_cmp(&b.pos.distance(me.pos)));
@@ -234,13 +235,13 @@ fn render(mut state:NonSendMut<Client>){
  let event=s.ui.menu(&s.name,s.skin,&mut s.mode,s.settings.difficulty,s.settings.launch,before==Panel::Home);
  if event!=0&&!s.silent{audio::cue(0)}
  match event{
- 1=>s.solo(true),2=>s.solo(false),3=>s.online(true),4=>{s.panel=Panel::Connect;s.buf.clear();clear_input_queue()},
+ 1=>s.solo(true),2=>s.solo(false),3=>s.host_room(),4|17=>{s.panel=if event==4{Panel::Connect}else{Panel::Lan};s.buf.clear();s.error.clear();clear_input_queue()},
  5=>s.fullscreen(),6=>s.skin=(s.skin+3)%4,7=>{s.panel=Panel::Name;s.buf.clear();clear_input_queue()},8=>s.skin=(s.skin+1)%4,
  9=>s.panel=Panel::Help,10=>s.quit=true,11=>{s.solo(false);s.cmd(Cmd::Course)},
  12..=15=>{s.settings.difficulty=Difficulty::ALL[(event-12) as usize];if !s.smoke{s.settings.save()}},
  16=>{s.settings.launch=if s.settings.launch==Launch::Low{Launch::Classic}else{Launch::Low};if !s.smoke{s.settings.save()}},_=>{}
  }
- if !s.error.is_empty(){s.ui.frame(464.,90.,454.,50.,NIGHT,GOLD);s.ui.label(&s.error,691.,115.,24.,CREAM)}
+ if before==Panel::Home && !s.error.is_empty(){s.ui.frame(480.,91.,754.,54.,NIGHT,GOLD);s.ui.label(&s.error,857.,117.,21.,CREAM)}
  if before==Panel::Home{return}
  if is_key_pressed(K::Escape){s.home();return}
  s.ui.fade();
@@ -260,19 +261,22 @@ fn render(mut state:NonSendMut<Client>){
  let rows=[("Move and aim","WASD and mouse"),("Mouse sensitivity","- / +"),("Sprint / sneak",if s.settings.view().sprint_j{"J, Ctrl or double W / Shift"}else{"Ctrl or double W / Shift"}),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","3 then right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players","F / P"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
  for (i,(a,b)) in rows.iter().enumerate(){let y=344.+i as f32*20.;u.text(a,366.,y,17.,CREAM,false);u.text(b,638.,y,17.,0xd2bd9b,false)}
  if u.button("Back",530.,640.,220.,44.,true){s.home()}
- }else if before==Panel::Wait{s.ui.label("Joining server...",640.,340.,50.,GOLD);s.ui.label("Esc to cancel",640.,401.,25.,CREAM)}
+ }else if before==Panel::Wait{
+     s.ui.label(if s.hosting_room(){"Opening internet room…"}else{"Connecting…"},640.,340.,47.,GOLD);
+     s.ui.label("Esc to cancel",640.,401.,25.,CREAM)
+ }else if before==Panel::Connect{s.join_panel()}
+ else if before==Panel::Lan{s.lan_panel()}
  else{
- let join=before==Panel::Connect;s.text_entry(if join{65}else{14});
+ s.text_entry(14);
  let u=&s.ui;u.frame(339.,219.,602.,288.,NIGHT,GOLD);
- u.label(if join{"Join Server"}else{"Your name"},640.,265.,41.,GOLD);
- u.label(if join{"Enter a host address. The default TCP port is 39815."}else{"Use up to 14 letters or numbers."},640.,308.,16.,CREAM);
+ u.label("Your name",640.,265.,41.,GOLD);
+ u.label("Use up to 14 letters or numbers.",640.,308.,16.,CREAM);
  u.frame(367.,340.,546.,55.,BLUE,0x7196b9);
- let v=if s.buf.is_empty(){if join{&s.addr}else{&s.name}}else{&s.buf};
- u.label(&format!("{}_",v.chars().rev().take(42).collect::<String>().chars().rev().collect::<String>()),640.,369.,25.,CREAM);
+ let v=if s.buf.is_empty(){&s.name}else{&s.buf};
+ u.label(&format!("{}_",v),640.,369.,25.,CREAM);
  if u.button("Back",368.,425.,224.,50.,false){s.home()}
- else if u.button(if join{"Connect"}else{"Save"},612.,425.,300.,50.,true)||is_key_pressed(K::Enter){
- if join{if !s.buf.trim().is_empty(){s.addr=s.buf.trim().to_string()}s.online(false)}
- else{let n:String=s.buf.chars().filter(|c|c.is_alphanumeric()||*c=='_').collect();if !n.is_empty(){s.name=n}s.home()}
+ else if u.button("Save",612.,425.,300.,50.,true)||is_key_pressed(K::Enter){
+ let n:String=s.buf.chars().filter(|c|c.is_alphanumeric()||*c=='_').collect();if !n.is_empty(){s.name=n}s.home()
  }
  }
  return
@@ -296,7 +300,10 @@ fn render(mut state:NonSendMut<Client>){
  u.frame(28.,28.,328.,86.,NIGHT,GOLD);
  let place=if let Some(step)=me.course{format!("Sky Trail    {step} / {}",course::FINISH)}else{"Embervale Plaza".to_string()};
  u.text(&place,48.,55.,30.,GOLD,false);
- let line=if s.net.is_none(){"Solo exploration".to_string()}else if s.host.is_some(){format!("{}:39815    /    {} online",s.server_ip,s.actual.p.len())}else{format!("{} online",s.actual.p.len())};
+ let line=if s.hosting_room(){format!("{} online    /    I   Invite friends",s.actual.p.len())}
+ else if s.host.is_some(){format!("{}:39815    /    {} online",s.server_ip,s.actual.p.len())}
+ else if let Some(link)=&s.net{format!("{} online    /    {}",s.actual.p.len(),link.route().label())}
+ else{"Solo exploration".to_string()};
  let line=if let Some(step)=me.course {
      if step==course::FINISH{"Finished!   C to run again".into()}else{format!("Checkpoint {} / 12",me.checkpoint/course::INTERVAL)}
  }else{line};
@@ -312,6 +319,7 @@ fn render(mut state:NonSendMut<Client>){
  u.duel_hud(&me,s.visible.get(me.enemy),s.controls.slot);
  }
  if s.view!=2{u.reticle(s.visible.get(me.enemy));}
+ if s.panel==Panel::Share&&me.invite==0&&me.result==0{s.share_panel(now);return}
  if s.until>now{u.frame(462.,121.,356.,43.,NIGHT,BLUE);u.label(&s.toast,640.,143.,22.,GOLD)}
  if me.result!=0{
  let rival=s.actual.get(me.enemy).filter(|p|p.enemy==s.id && p.result!=0);
@@ -362,10 +370,11 @@ fn render(mut state:NonSendMut<Client>){
  }else{
      u.label(if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
  }
- if u.button("Resume",446.,380.,388.,50.,true){s.panel=Panel::None}
+ if lobby&&s.hosting_room()&&u.button("Invite friends",446.,380.,388.,50.,true){s.panel=Panel::Share;s.until=0.}
+ else if !(lobby&&s.hosting_room())&&u.button("Resume",446.,380.,388.,50.,true){s.panel=Panel::None}
  else if u.button("Toggle fullscreen",446.,444.,388.,49.,false){s.fullscreen()}
  else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,508.,388.,49.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
- else if u.button(if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,572.,388.,48.,false){s.home()}
+ else if u.button(if s.hosting_room(){"Close room and leave"}else if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,572.,388.,48.,false){s.home()}
  }else if s.panel==Panel::Inventory{
  u.fade();u.frame(340.,215.,600.,285.,NIGHT,GOLD);u.label("Equipment",640.,268.,46.,GOLD);
  for i in 0..9{let x=375.+i as f32*59.;if u.button(&(i+1).to_string(),x,345.,53.,43.,false){s.controls.slot=i;s.panel=Panel::None}
@@ -521,7 +530,11 @@ fn main(){
      s.panel=Panel::Pause;
  }
  if frame==237{
-     get_screen_data().export_png("test-training.png");break
+     get_screen_data().export_png("test-training.png");s.home();s.panel=Panel::Connect
+ }
+ if frame==239{get_screen_data().export_png("test-join.png");s.solo(false);}
+ if frame==241{s.panel=Panel::Share}
+ if frame==242{get_screen_data().export_png("test-invite.png");break
  }
  s.smoke_frame=frame+1;
  frame+=1
