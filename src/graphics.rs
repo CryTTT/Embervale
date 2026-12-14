@@ -480,8 +480,8 @@ impl Graphics{
  let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:(68.+extra).to_radians(),z_far:150.,z_near:0.025,..Default::default()};
  if view==3{
      let ratio=screen_width()/screen_height().max(1.);
-     let arm=3.69*(1.7778/ratio).max(1.);
-     let offset=-0.265;
+     let arm=3.89*(1.7778/ratio).max(1.);
+     let offset=-0.765;
      cam.position=me.pos+vec3(offset+0.28*(time*0.16).sin(),1.18,arm);
      cam.target=me.pos+vec3(offset,0.90,0.);
      cam.fovy=41.0f32.to_radians();

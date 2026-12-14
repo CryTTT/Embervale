@@ -228,13 +228,14 @@ fn render(mut state:NonSendMut<Client>){
  if s.actual.get(s.id).is_none(){
  s.gfx.showcase(s.skin,s.mode,now as f32);
  let before=s.panel;
- let event=s.ui.menu(&s.name,s.skin,&mut s.mode,s.settings.difficulty,before==Panel::Home);
+ let event=s.ui.menu(&s.name,s.skin,&mut s.mode,s.settings.difficulty,s.settings.launch,before==Panel::Home);
  if event!=0&&!s.silent{audio::cue(0)}
  match event{
  1=>s.solo(true),2=>s.solo(false),3=>s.online(true),4=>{s.panel=Panel::Connect;s.buf.clear();clear_input_queue()},
  5=>s.fullscreen(),6=>s.skin=(s.skin+3)%4,7=>{s.panel=Panel::Name;s.buf.clear();clear_input_queue()},8=>s.skin=(s.skin+1)%4,
  9=>s.panel=Panel::Help,10=>s.quit=true,11=>{s.solo(false);s.cmd(Cmd::Course)},
- 12..=15=>{s.settings.difficulty=Difficulty::ALL[(event-12) as usize];if !s.smoke{s.settings.save()}},_=>{}
+ 12..=15=>{s.settings.difficulty=Difficulty::ALL[(event-12) as usize];if !s.smoke{s.settings.save()}},
+ 16=>{s.settings.launch=if s.settings.launch==Launch::Low{Launch::Classic}else{Launch::Low};if !s.smoke{s.settings.save()}},_=>{}
  }
  if !s.error.is_empty(){s.ui.frame(464.,90.,454.,50.,NIGHT,GOLD);s.ui.label(&s.error,691.,115.,24.,CREAM)}
  if before==Panel::Home{return}
