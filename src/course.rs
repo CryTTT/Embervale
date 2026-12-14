@@ -24,7 +24,7 @@ pub fn facing(i: usize) -> (f32, f32) {
 }
 fn on_tile(pos: Vec3, i: usize) -> bool {
     let (at, w) = platform(i);
-    (pos - at).xz().abs().max_element() <= w * 0.5 + 0.11
+    (pos - at).xz().abs().max_element() <= w * 0.5 + PLAYER_HALF_WIDTH
 }
 impl Hero {
     pub fn floor_height(&self) -> f32 {
@@ -35,6 +35,9 @@ impl Hero {
         self.respawns = self.respawns.wrapping_add(1);
         self.kb = Vec3::ZERO;
         self.vel = Vec3::ZERO;
+        self.takeoff = 0.;
+        self.fall_step = 0.;
+        self.airborne_motion = false;
         self.running = false;
         self.spent = false;
         if let Some(i) = step {
@@ -63,6 +66,7 @@ impl Hero {
             if before.y >= top && self.pos.y <= top && on_tile(self.pos, tile) {
                 self.pos.y = top;
                 self.vel.y = 0.;
+                self.fall_step = 0.;
                 self.course = Some(tile);
                 if tile % INTERVAL == 0 {
                     self.checkpoint = tile
@@ -98,6 +102,13 @@ mod tests {
             }
             assert_eq!(p.course, Some(i + 1), "gap {i}");
         }
+    }
+    #[test]
+    fn a_platform_supports_the_same_width_as_the_player_body() {
+        let (center, width) = platform(117);
+        let edge = center + Vec3::X * width * 0.5;
+        assert!(on_tile(edge + Vec3::X * 0.29, 117));
+        assert!(!on_tile(edge + Vec3::X * 0.31, 117));
     }
     #[test]
     fn falling_keeps_checkpoint_queue_and_matchmaking() {

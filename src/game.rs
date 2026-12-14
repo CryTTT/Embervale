@@ -8,9 +8,15 @@ use serde::{Serialize,Deserialize};
 pub const MODES:[&str;3]=["Classic Duel","Bow Duel","Sword Duel"];
 const MAX_HEROES:usize=32;
 // World units are metres. Keep physics at 120 Hz and smooth independently of render rate.
-const WALK:f32=4.317;
-const SPRINT:f32=5.612;
-const REACH:f32=3.0;
+const INPUT_SCALE:f32=0.98;
+const GROUND_ACCEL:f32=0.1;
+const GROUND_DRAG:f32=0.546;
+const AIR_DRAG:f32=0.91;
+pub const PITCH_LIMIT:f32=std::f32::consts::FRAC_PI_2-0.002;
+const WALK:f32=GROUND_ACCEL*INPUT_SCALE/((1.-GROUND_DRAG)*COMBAT_TICK);
+const SPRINT:f32=1.3*WALK;
+pub const REACH:f32=3.0;
+pub const PLAYER_HALF_WIDTH:f32=0.3;
 const COMBAT_TICK:f32=1./20.;
 #[derive(Clone,Copy,Default,Debug,Serialize,Deserialize,PartialEq,Eq)]
 pub enum Launch {
@@ -46,6 +52,9 @@ pub struct Hero{
  #[serde(default)] pub level:Difficulty,
  #[serde(skip)] brain:Option<Box<bot::Brain>>,
  #[serde(skip)] jump_pending:bool,
+ #[serde(default)] pub airborne_motion:bool,
+ #[serde(default)] pub takeoff:f32,
+ #[serde(default)] pub fall_step:f32,
  #[serde(default)] pub rematch:bool,
  #[serde(skip)] last_damage:i32,
  #[serde(skip)] recovery:f32,
@@ -65,7 +74,7 @@ pub struct Hero{
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),brain:None,jump_pending:false,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.}
+ Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),brain:None,jump_pending:false,airborne_motion:false,takeoff:0.,fall_step:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low)}
@@ -76,21 +85,43 @@ impl Hero{
  if c.z<=0.||c.shift||self.blocking||self.charge>0.{self.running=false;self.spent=false}
  else if c.sprint&&!self.spent{self.running=true}
  self.low+=((if c.shift{0.24}else{0.})-self.low)*(1.-(-18.*dt).exp());
- let factor=if self.blocking||self.charge>0.{WALK*0.2}else if c.shift{WALK*0.3}else if self.running{SPRINT}else{WALK};
- let want=(forward(c.yaw)*c.z+forward(c.yaw+1.570796)*c.x).clamp_length_max(1.)*factor;
- let rate=if grounded{12.1}else{1.89};
- let b=1.-(-rate*dt).exp();
- self.vel.x+=(want.x-self.vel.x)*b;self.vel.z+=(want.z-self.vel.z)*b;
+ // Treat a 20 Hz movement step as accelerate, travel, then retain a
+ // fraction of the velocity. Interpolate that recurrence analytically so
+ // quick taps and reversals respond even between two simulation ticks.
  let jump=std::mem::take(&mut self.jump_pending)||c.jump;
- if grounded&&jump&&self.impact_time==0.{self.vel.y=8.65;if self.running{self.kb+=forward(c.yaw)*3.6}}
+ let jumping=grounded&&jump&&self.impact_time==0.;
+ if jumping{
+     self.vel.y=0.42/COMBAT_TICK;
+     self.takeoff=COMBAT_TICK;
+     self.fall_step=COMBAT_TICK;
+ }
+ let airborne=!grounded && self.takeoff<=0.00001;
+ self.takeoff=(self.takeoff-dt).max(0.);
+ let drag=if airborne{AIR_DRAG}else{GROUND_DRAG};
+ let old_drag=if self.airborne_motion{AIR_DRAG}else{GROUND_DRAG};
+ self.airborne_motion=airborne;
+ let speed=if self.running{SPRINT}else{WALK};
+ let speed=if airborne {speed*(0.02*INPUT_SCALE/(1.-AIR_DRAG)/COMBAT_TICK/WALK)}else{speed};
+ let factor=if self.blocking||self.charge>0.{0.2}else if c.shift{0.3}else{1.};
+ let forward=forward(c.yaw).xz();
+ let right=vec2(-forward.y,forward.x);
+ let want=(forward*c.z+right*c.x).clamp_length_max(1.)*(speed*factor);
+ let boost=if jumping&&self.running {forward*(0.2/COMBAT_TICK)}else{Vec2::ZERO};
+ let v=(self.vel.xz()*old_drag+boost)/drag;
+ let fraction=dt/COMBAT_TICK;
+ let retain=drag.powf(fraction);
+ let next=want+(v-want)*retain;
+ let travel=want*dt+(v-want)*(COMBAT_TICK*drag*(1.-retain)/(1.-drag));
+ self.vel.x=next.x;self.vel.z=next.y;
  let before=self.pos;
+ self.pos+=travel.extend(0.).xzy();
  if self.impact_time>0. {
      // Advance the launch at 20 Hz while the six substeps per tick keep rendering
      // and collision continuous. Only the first grounded interval uses floor drag.
      let mut left=dt;
      while left>1e-7 {
          let part=left.min(self.impact_time);
-         self.pos+=(self.vel+self.kb)*part;
+         self.pos+=(Vec3::Y*self.vel.y+self.kb)*part;
          self.impact_time-=part;
          left-=part;
          if self.impact_time<1e-6 {
@@ -101,12 +132,35 @@ impl Hero{
          }
      }
  }else{
-     self.vel.y-=29.*dt;
-     self.pos+=(self.vel+self.kb)*dt;
+     if grounded && self.vel.y<=0. {
+         self.vel.y=0.;
+         self.fall_step=0.;
+     }else{
+         // 20 Hz ballistic samples, with continuous sweep between them so
+         // a short tap, a platform crossing and the apex stay reproducible.
+         if self.fall_step<=0. {
+             self.fall_step=COMBAT_TICK;
+             if self.vel.y==0. {self.vel.y=-1.6*0.98;}
+         }
+         let mut left=dt;
+         while left>1e-7 {
+             let part=left.min(self.fall_step);
+             self.pos.y+=self.vel.y*part;
+             left-=part;
+             self.fall_step-=part;
+             if self.fall_step<1e-6 {
+                 self.vel.y=(self.vel.y-1.6)*0.98;
+                 // Velocities below 0.005 metres per tick stop at the apex.
+                 if self.vel.y.abs()<0.005/COMBAT_TICK {self.vel.y=0.;}
+                 self.fall_step=COMBAT_TICK;
+             }
+         }
+     }
+     self.pos+=self.kb*dt;
      self.kb*=(-dt*(if grounded && self.vel.y<=0.{12.1}else{2.55})).exp();
  }
  if let Some(i)=self.course{self.land_on_course(before,i)}else{
- if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.;self.impact_time=0.;self.impact_ground=false;}
+ if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.;self.impact_time=0.;self.fall_step=0.;self.impact_ground=false;}
  self.pos.x=self.pos.x.clamp(-ARENA_LIMIT,ARENA_LIMIT);self.pos.z=self.pos.z.clamp(-ARENA_LIMIT,ARENA_LIMIT);
  if self.pos.x==before.x {self.vel.x=0.;self.kb.x=0.} if self.pos.z==before.z {self.vel.z=0.;self.kb.z=0.}
  }
@@ -121,8 +175,9 @@ impl Hero{
  fn in_reach(&self,target:&Hero,yaw:f32,pitch:f32)->bool {
      let origin=self.eye()-target.pos;
      let ray=look(yaw,pitch);
-     let min=vec3(-0.4,-0.1,-0.4);
-     let max=vec3(0.4,1.9-target.low,0.4);
+     let side=PLAYER_HALF_WIDTH+0.1;
+     let min=vec3(-side,-0.1,-side);
+     let max=vec3(side,1.9-target.low,side);
      let (mut near,mut far)=(0.0_f32,REACH);
      for axis in 0..3 {
          if ray[axis].abs()<1e-6 {
@@ -150,6 +205,8 @@ impl Hero{
      self.flash=DAMAGE_WINDOW;
      self.vel.x*=0.5;
      self.vel.z*=0.5;
+     self.takeoff=0.;
+     self.fall_step=0.;
      self.impact_time=COMBAT_TICK;
      self.impact_ground=self.pos.y<=0.001;
      self.kb=self.kb*0.5+dir*(0.4/COMBAT_TICK);
@@ -216,7 +273,7 @@ impl World{
          if self.p[j].bot && self.p[j].enemy==id { self.p[j].waiting=false; }
      }
  }
- let p=&mut self.p[i];c.x=c.x.clamp(-1.,1.);c.z=c.z.clamp(-1.,1.);c.pitch=c.pitch.clamp(-1.44,1.44);c.slot=c.slot.min(8);c.yaw%=6.2831855;
+ let p=&mut self.p[i];c.x=c.x.clamp(-1.,1.);c.z=c.z.clamp(-1.,1.);c.pitch=c.pitch.clamp(-PITCH_LIMIT,PITCH_LIMIT);c.slot=c.slot.min(8);c.yaw%=6.2831855;
  // TCP may deliver a release and re-press together between ticks.
  if c.z<=0. || c.shift || (c.hold && matches!(p.gear[c.slot],1|2)) {
      p.running=false;
@@ -673,6 +730,36 @@ mod tests {
         w.update(STEP);
         assert_eq!(w.p[1].hp,91);
         assert!(w.p[1].crit);
+    }
+
+    #[test]
+    fn first_steps_reversal_and_braking_follow_the_ground_tick_curve() {
+        let mut h=Hero::new(1,"".into(),0);
+        h.pos=Vec3::ZERO;
+        h.input.yaw=0.;
+        let mut speed=0.;
+        for key in [1.,1.,1.,0.,-1.,-1.,0.,1.] {
+            let before=h.pos;
+            h.input.x=key;
+            for _ in 0..6 {h.walk(STEP)}
+            speed=speed*0.546+key*0.098;
+            assert!((h.pos.x-before.x-speed).abs()<0.0001,
+                "travel {} expected {speed}",h.pos.x-before.x);
+        }
+    }
+
+    #[test]
+    fn jump_has_a_measured_takeoff_apex_and_landing() {
+        let mut h=Hero::new(1,"".into(),0);
+        h.pos=Vec3::ZERO;
+        h.input.jump=true;
+        for tick in 1..=12{
+            for _ in 0..6{h.walk(STEP);h.input.jump=false;}
+            let height=h.pos.y;
+            if tick==1{assert!((height-0.42).abs()<0.0002);}
+            if tick==5||tick==6{assert!((height-1.249187).abs()<0.0002,"apex {height}");}
+            if tick==12{assert_eq!(height,0.);}
+        }
     }
 
     #[test]
