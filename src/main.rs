@@ -1,5 +1,5 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
-mod aim;mod playtest;mod settings;mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
+mod brand;mod aim;mod playtest;mod settings;mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
 use macroquad::prelude::*;
 use macroquad::camera::Camera;
 use bevy::prelude::{App,Plugin,Update,IntoSystemConfigs,NonSendMut,Commands,Entity,Component,Query};
@@ -408,7 +408,7 @@ fn main(){
  let playtest=capture||args.iter().any(|v|v=="--benchmark");
  let profile_test=args.iter().any(|v|v=="--test-profile");
  let smoke=playtest||profile_test||args.iter().any(|v|v=="--smoke");
- macroquad::Window::from_config(Conf{window_title:"Embervale".into(),window_width:1280,window_height:720,sample_count:4,window_resizable:true,..Default::default()},async move{
+ macroquad::Window::from_config(Conf{window_title:"Embervale".into(),icon:Some(brand::icon()),window_width:1280,window_height:720,sample_count:4,window_resizable:true,..Default::default()},async move{
  let _device=if smoke{None}else{audio::open()};
  let mut app=App::new();let mut client=Client::new();client.smoke=smoke;if !smoke||profile_test{client.settings=settings::Settings::load()}
  client.playtest=playtest;

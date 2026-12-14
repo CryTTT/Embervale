@@ -79,6 +79,7 @@ try {
     foreach ($key in $screens.Keys) {
         Copy-Item -LiteralPath (Join-Path $checkDir "test-$key.png") -Destination (Join-Path $destinationRoot ($screens[$key] + ".png"))
     }
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "assets/embervale.ico") -Destination (Join-Path $destinationRoot "Embervale.ico")
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "README.md") -Destination (Join-Path $destinationRoot "README.md")
     $ver = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "Cargo.toml") | Select-String '^version\s*=' | Select-Object -First 1).Line.Split('"')[1]
     $revision = git rev-parse --short HEAD
