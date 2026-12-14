@@ -78,7 +78,7 @@ pub fn check(){
  let low=thread::spawn(||check_profile(Launch::Low));
  let classic=check_profile(Launch::Classic);
  let low=low.join().unwrap();
- std::fs::write("network-test.txt",format!("Two-client tests passed for both hosts. Peak heights: Low {low:.3}, Classic {classic:.3}. Queued parkour, chat, challenge, accept, movement, hits, results and rematch passed.")).unwrap();
+ std::fs::write("network-test.txt",format!("Two-client tests passed for both hosts. Peak heights: Low {low:.3}, Classic {classic:.3}. Queued parkour, chat, challenge, accept, movement, hits, matching contact points, scores and rematch passed.")).unwrap();
 }
 fn check_profile(launch:Launch)->f32{
  let (port,stop)=host(0,launch).unwrap();let a=connect(format!("127.0.0.1:{port}"),"Rowan".into(),0);let b=connect(format!("127.0.0.1:{port}"),"Fox".into(),3);
@@ -98,19 +98,30 @@ fn check_profile(launch:Launch)->f32{
  for _ in 0..20{let (_,w)=recv(&b);if w.get(y).unwrap().invite==x&&!w.chat.is_empty(){ok=true;break}}
  assert!(ok);b.tx.send(Cmd::Accept).unwrap();
  let mut won=false;let mut peak=0.0_f32;
+ let mut final_score=Score::default();
+ let mut contact_a=None;let mut contact_b=None;
  for n in 0..1200{
  let (_,w)=recv(&a);let me=w.get(x).unwrap();
- if me.enemy!=0{assert!(me.course.is_none());let q=w.get(y).unwrap();peak=peak.max(q.pos.y);let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.elapsed,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
+ if me.enemy!=0{assert!(me.course.is_none());let q=w.get(y).unwrap();peak=peak.max(q.pos.y);
+ if contact_a.is_none(){contact_a=q.contact.map(|v|v.point)}
+ let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.elapsed,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
  b.tx.send(Cmd::Controls(Input::default())).unwrap();
- if me.result==1{won=true;break}
+ if me.result==1{won=true;final_score=me.score;break}
  }
  assert!(won);
  let mut lost=false;
  for _ in 0..1250 {
     let (_,w)=recv(&b);
-    if w.get(y).unwrap().result == -1 { lost=true; break; }
+    if contact_b.is_none(){contact_b=w.get(y).unwrap().contact.map(|v|v.point)}
+    if w.get(y).unwrap().result == -1 {
+        assert_eq!(w.get(x).unwrap().score,final_score);
+        assert!(final_score.dealt>=100&&final_score.landed>=12);
+        lost=true;break;
+    }
  }
  assert!(lost,"Both clients must agree on the winner");
+ assert!(contact_a.is_some());
+ assert_eq!(contact_a,contact_b,"Both clients must agree on the contact point");
  a.tx.send(Cmd::Rematch).unwrap();
  let wait_for=|link:&Link,ready:fn(&Hero,&Hero)->bool|{
      for _ in 0..80 {
@@ -123,7 +134,8 @@ fn check_profile(launch:Launch)->f32{
  b.tx.send(Cmd::Rematch).unwrap();
  for link in [&a,&b] {
      wait_for(link,|a,b|a.elapsed<2. && b.elapsed<2. && a.hp==100 && b.hp==100
-         && a.result==0 && b.result==0 && a.mode==2 && b.mode==2);
+         && a.result==0 && b.result==0 && a.mode==2 && b.mode==2
+         && a.score==Score::default() && b.score==Score::default());
  }
  let _=stop.send(());
  assert!(if launch==Launch::Low{peak>0.4 && peak<0.6}else{peak>1.0});

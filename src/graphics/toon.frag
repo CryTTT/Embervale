@@ -45,6 +45,15 @@ void main(){
  float mode=v_normal.w;
  vec3 c=color.rgb;
  vec3 n=normalize(v_normal.xyz+vec3(0.,.00001,0.));
+ if(mode>10.5){
+    float centre=1.-abs(uv.x);
+    float flare=smoothstep(.01,.7,centre)*smoothstep(0.,.72,uv.y);
+    float tip=1.-smoothstep(.76,1.,uv.y);
+    float fade=(.12+.88*centre)*(.08+.92*uv.y)*tip*color.a;
+    if(fade<.027)discard;
+    gl_FragColor=vec4(mix(c,vec3(1.,.99,.88),flare),min(1.,fade*1.8));
+    return;
+ }
  if(mode>7.5){
     // Warm environment highlights and brushed, imperfect steel. The
     // reflection changes continuously with the camera and the swing.

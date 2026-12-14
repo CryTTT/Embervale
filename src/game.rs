@@ -1,5 +1,8 @@
 use macroquad::prelude::*;
 mod bot;
+mod events;
+pub use events::{Contact,Kind,Score};
+use events::Knock;
 pub use bot::Difficulty;
 // One source of truth for movement, projectiles, dropped items and the camera.
 pub const ARENA_LIMIT:f32=21.7;
@@ -70,12 +73,14 @@ pub struct Hero{
  #[serde(default)] pub impact_time:f32,
  #[serde(default)] pub impact_ground:bool,
  #[serde(default)] pub combo:u16,
- #[serde(default)] pub combo_time:f32
+ #[serde(default)] pub combo_time:f32,
+ #[serde(default,skip_serializing_if="Option::is_none")] pub contact:Option<Contact>,
+ #[serde(default)] pub score:Score
 }
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),brain:None,jump_pending:false,airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.}
+ Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),brain:None,jump_pending:false,airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low)}
@@ -186,9 +191,9 @@ impl Hero{
  // over a head or past a shoulder must miss even at point blank range.
  #[cfg(test)]
  fn reaches(&self, target:&Hero)->bool {
-     self.in_reach(target,self.yaw,self.pitch)
+     self.intersection(target,self.yaw,self.pitch).is_some()
  }
- fn in_reach(&self,target:&Hero,yaw:f32,pitch:f32)->bool {
+ fn intersection(&self,target:&Hero,yaw:f32,pitch:f32)->Option<Vec3> {
      let origin=self.eye()-target.pos;
      let ray=look(yaw,pitch);
      let side=PLAYER_HALF_WIDTH+0.1;
@@ -197,16 +202,16 @@ impl Hero{
      let (mut near,mut far)=(0.0_f32,REACH);
      for axis in 0..3 {
          if ray[axis].abs()<1e-6 {
-             if !(min[axis]..=max[axis]).contains(&origin[axis]) {return false}
+             if !(min[axis]..=max[axis]).contains(&origin[axis]) {return None}
              continue
          }
          let t0=(min[axis]-origin[axis])/ray[axis];
          let t1=(max[axis]-origin[axis])/ray[axis];
          near=near.max(t0.min(t1));
          far=far.min(t0.max(t1));
-         if near>far {return false}
+         if near>far {return None}
      }
-     true
+     Some(self.eye()+ray*near)
  }
  fn hit(&mut self,dir:Vec3,dmg:i32,sprint:Option<Vec3>,critical:bool,launch:Launch){
      // A larger follow-up during immunity only deals its excess, with no second launch.
@@ -364,6 +369,10 @@ impl World{
  let enemy=self.p[i].enemy;let other=self.at(enemy).map(|j|starts[j]);
  let p=&mut self.p[i];
  if p.invite>0{p.invite_t-=dt;if p.invite_t<=0.{p.invite=0}}
+ if let Some(contact)=&mut p.contact{
+     contact.age+=dt;
+     if contact.age>=0.34{p.contact=None;}
+ }
  if p.result!=0{continue}
  if enemy==0{p.walk(dt);p.attack=(p.attack-dt).max(0.);if p.input.attack&&p.attack<=0.11{p.attack=0.22}p.input.attack=false;p.input.drop=false;continue}
  let Some(q)=other else{continue};
@@ -400,7 +409,8 @@ impl World{
      velocity.y-=16.*dt;
      let delta=pos-q;
      p.float=if delta.xz().length()<0.46 && (0.0..=1.85).contains(&delta.y){
-         interrupts.push((enemy,vec3(velocity.x,0.,velocity.z).normalize_or_zero()));
+         interrupts.push(Knock{target:enemy,heading:vec3(velocity.x,0.,velocity.z).normalize_or_zero(),
+             damage:0,sprint:None,kind:Kind::Rod,at:pos});
          None
      }else if pos.y<0. || pos.distance(p.eye())>12. || pos.xz().abs().max_element()>ARENA_LIMIT+0.3{
          None
@@ -413,6 +423,7 @@ impl World{
  if p.weapon()==2&&c.hold{p.charge=(p.charge+dt).min(1.)}
  else if p.charge>0.{
  let power=p.charge*(p.charge+2.)/3.;if power>=0.1{
+ p.score.arrows=p.score.arrows.saturating_add(1);
  let aim=look(c.yaw,c.pitch);self.arrows.push(Bolt{pos:p.eye()+aim*0.37,v:aim*power*ARROW_SPEED,owner:p.id,target:enemy,dmg:(BOW_DAMAGE*power).ceil() as i32});}
  p.charge=0.
  }
@@ -442,14 +453,15 @@ impl World{
  for (i,click) in swings {
      let p=&self.p[i];
      let Some(q)=self.get(p.enemy) else {continue};
-     if !p.in_reach(q,click.yaw,click.pitch) {continue}
+     let Some(at)=p.intersection(q,click.yaw,click.pitch) else {continue};
      let delta=q.pos-p.pos;
      let dir=vec3(delta.x,0.,delta.z).normalize_or_zero();
      let crit=p.vel.y<0. && p.pos.y>0.;
      let dmg=if p.gear[click.slot]==1{SWORD_DAMAGE}else{2};
      let damage=if crit{dmg*3/2}else{dmg};
      if q.flash>0. && damage<=q.last_damage {continue}
-     hits.push((q.id,dir,damage,p.running.then(||forward(click.yaw)),crit));
+     hits.push(Knock{target:q.id,heading:dir,damage,sprint:p.running.then(||forward(click.yaw)),
+         kind:if crit{Kind::Critical}else{Kind::Strike},at});
      if p.running {
          let p=&mut self.p[i];
          p.running=false;p.spent=true;p.sprint_delay=COMBAT_TICK;
@@ -467,27 +479,16 @@ impl World{
  // projectile can cross a moving player's shoulder between fixed steps.
 
  if arrow_contact(old-starts[j],b.pos-p.pos,1.87-p.low){
- hits.push((p.id,b.v.xz().normalize_or_zero().extend(0.).xzy(),b.dmg,None,false));return false}
+ let dir=b.v.xz().normalize_or_zero().extend(0.).xzy();
+ let point=p.pos-dir*PLAYER_HALF_WIDTH+Vec3::Y*b.pos.y.clamp(0.06,1.8-p.low);
+ hits.push(Knock{target:p.id,heading:dir,damage:b.dmg,sprint:None,kind:Kind::Arrow,at:point});return false}
  }else{return false}
  b.pos.y>0.&&b.pos.y<40.&&b.pos.xz().abs().max_element()<ARENA_LIMIT+0.7
  });
- for (id,direction) in interrupts {
-     if let Some(j)=self.at(id){
-         let q=&mut self.p[j];
-         if q.flash<=0. && !q.blocking {
-             q.kb=q.kb*0.4+direction*3.8;
-             q.vel.y=q.vel.y.max(2.8);
-         }
-     }
- }
+ for interrupt in interrupts {self.resolve(interrupt);}
  let mut confirmed=Vec::new();
- for (id,d,n,s,c) in hits{
-     if let Some(j)=self.at(id){
-         let p=&mut self.p[j];
-         let fresh=p.flash<=0.;
-         p.hit(d,n,s,c,self.launch);
-         if fresh && p.flash>0. {confirmed.push((id,p.enemy));}
-     }
+ for hit in hits{
+     if let Some(pair)=self.resolve(hit){confirmed.push(pair);}
  }
  // Trades end both streaks independent of iteration order.
  for &(victim,_) in &confirmed {
@@ -499,6 +500,7 @@ impl World{
          let p=&mut self.p[j];
          p.combo=p.combo.saturating_add(1);
          p.combo_time=2.0;
+         p.score.longest=p.score.longest.max(p.combo);
      }
  }
  for i in 0..self.p.len(){

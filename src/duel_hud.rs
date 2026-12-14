@@ -160,3 +160,72 @@ impl Ui {
         }
     }
 }
+
+impl Ui {
+    pub fn results(&self, me: &Hero, rival: Option<&Hero>) {
+        self.fade();
+        self.frame(315., 54., 650., 612., NIGHT, GOLD);
+        let title = match me.result {
+            1 => "Victory",
+            2 => "Draw",
+            _ => "Defeat",
+        };
+        self.label(title, 640., 116., 62., CREAM);
+        let secs = me.elapsed.max(0.).round() as u32;
+        self.label(
+            &format!(
+                "{}    /    {} m {:02} s",
+                MODES[me.mode],
+                secs / 60,
+                secs % 60
+            ),
+            640.,
+            168.,
+            19.,
+            GOLD,
+        );
+        self.rect(366., 197., 548., 1., 0x655743);
+        self.label(&me.name, 465., 226., 21., CREAM);
+        let label = match rival {
+            Some(r) if r.bot => format!("{} bot", r.level.label()),
+            Some(r) => r.name.clone(),
+            None => "Disconnected".to_string(),
+        };
+        self.label(&label, 815., 226., 21., CREAM);
+        self.diamond(640., 226., 4., GOLD);
+        let mut row = 0.;
+        let mut stat = |name: &str, display: fn(&Hero) -> String| {
+            let y = 264. + row * 31.;
+            if row as usize % 2 == 0 {
+                self.translucent(366., y - 15., 548., 30., 0xf2ce9a, 0.053);
+            }
+            self.label(&display(me), 465., y, 20., CREAM);
+            self.label(name, 640., y, 17., 0xc6b496);
+            self.label(
+                &rival.map(display).unwrap_or_else(|| "-".into()),
+                815.,
+                y,
+                20.,
+                CREAM,
+            );
+            row += 1.;
+        };
+        stat("Health left", |p| p.hp.to_string());
+        stat("Damage dealt", |p| p.score.dealt.to_string());
+        stat("Hits landed", |p| p.score.landed.to_string());
+        stat("Longest combo", |p| p.score.longest.to_string());
+        if me.mode != 1 {
+            stat("Critical hits", |p| p.score.crits.to_string());
+            stat("Blocks", |p| p.score.guards.to_string());
+        }
+        if me.mode != 2 {
+            stat("Arrows hit / fired", |p| {
+                format!("{} / {}", p.score.accurate, p.score.arrows)
+            });
+        }
+        if me.mode == 0 {
+            stat("Rod interrupts", |p| p.score.interrupts.to_string());
+        }
+        self.rect(366., 512., 548., 1., 0x655743);
+    }
+}

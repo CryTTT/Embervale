@@ -105,10 +105,18 @@ impl Ui {
             stroke(v, 2., 10., 3.4, c(NIGHT));
             stroke(v, 3., 9., 1.6, WHITE);
         }
-        if let Some(target) = rival.filter(|p| p.flash > 0.30) {
-            let t = (0.5 - target.flash) * 5.;
+        if let Some(hit) = rival.and_then(|p| p.contact).filter(|h| h.age < 0.22) {
+            use crate::game::Kind;
+            let t = hit.age / 0.22;
+            let (tint, label) = match hit.kind {
+                Kind::Critical => (GOLD, "Critical"),
+                Kind::Guard => (0xb6e2ff, "Blocked"),
+                Kind::Rod => (0x8be4d9, "Interrupt"),
+                Kind::Arrow => (0xf9da9b, ""),
+                Kind::Strike => (0xffffe2, ""),
+            };
             for v in [vec2(1., 1.), vec2(-1., 1.), vec2(1., -1.), vec2(-1., -1.)] {
-                let mut tone = if target.crit { c(GOLD) } else { c(0xffffe2) };
+                let mut tone = c(tint);
                 tone.a = 1. - t * t;
                 stroke(
                     v,
@@ -119,8 +127,8 @@ impl Ui {
                 );
                 stroke(v, 6. + 5. * t, 13. + 4. * t, 2., tone);
             }
-            if target.crit {
-                self.label("Critical", 640., 411., 23., GOLD)
+            if !label.is_empty() {
+                self.label(label, 640., 421. + 4. * t, 20., tint)
             }
         }
     }

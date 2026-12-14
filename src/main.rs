@@ -323,20 +323,18 @@ fn render(mut state:NonSendMut<Client>){
  if s.until>now{u.frame(462.,121.,356.,43.,NIGHT,BLUE);u.label(&s.toast,640.,143.,22.,GOLD)}
  if me.result!=0{
  let rival=s.actual.get(me.enemy).filter(|p|p.enemy==s.id && p.result!=0);
- u.fade();u.frame(410.,163.,460.,394.,NIGHT,GOLD);
- u.label(match me.result{1=>"Victory!",2=>"Draw",_=>"Defeat"},640.,222.,55.,GOLD);
- u.label(&format!("{}   /   {} HP remaining",MODES[me.mode],me.hp),640.,273.,18.,CREAM);
+ u.results(&me,rival);
  let replay=match rival {
-     None=>{u.label("Opponent left the match",640.,333.,22.,CREAM);false}
-     Some(_) if me.rematch=>{u.label("Waiting for opponent...",640.,333.,22.,GOLD);false}
+     None=>{u.label("Opponent left the match",640.,554.,22.,CREAM);false}
+     Some(_) if me.rematch=>{u.label("Waiting for opponent...",640.,554.,22.,GOLD);false}
      Some(p)=>{
          let label=if p.bot{"Play again  [R]"}else if p.rematch{"Accept rematch  [R]"}else{"Rematch  [R]"};
-         u.button(label,450.,308.,380.,50.,true)||is_key_pressed(K::R)
+         u.button(label,366.,531.,548.,46.,true)||is_key_pressed(K::R)
      }
  };
  if replay{s.cmd(Cmd::Rematch)}
- else if u.button("Return to lobby",450.,377.,380.,50.,rival.is_none())||is_key_pressed(K::Enter){s.cmd(Cmd::Leave)}
- else if u.button("Main menu",450.,446.,380.,46.,false){s.home()}
+ else if u.button("Return to lobby",366.,590.,268.,44.,rival.is_none())||is_key_pressed(K::Enter){s.cmd(Cmd::Leave)}
+ else if u.button("Main menu",646.,590.,268.,44.,false){s.home()}
  return
  }
  if me.invite!=0{
@@ -485,9 +483,25 @@ fn main(){
      get_screen_data().export_png("test-combo.png");s.panel=Panel::Pause;
  }
  if frame==188{
-     get_screen_data().export_png("test-pause.png");s.home();s.panel=Panel::Help;if !profile_test{s.settings.set_percent(65.)}
+     get_screen_data().export_png("test-pause.png");
+     s.panel=Panel::None;
+     // Finish a real simulated round against the stationary practice target.
+     for tick in 0..4800{
+         let p=&s.actual.p[0];
+         if p.result!=0{break}
+         let d=s.actual.p[1].pos-p.pos;
+         let c=Input{yaw:d.x.atan2(-d.z),pitch:((d.y-0.48)/d.xz().length().max(0.5)).atan(),
+             z:if d.xz().length()>2.3{1.}else{0.},attack:tick%10==0,..Default::default()};
+         s.cmd(Cmd::Controls(c));
+         s.actual.update(STEP);
+     }
+     assert_eq!(s.actual.p[0].result,1);
+     assert!(s.actual.p[0].score.dealt>=100);
  }
- if frame==192{
+ if frame==191{
+     get_screen_data().export_png("test-results.png");s.home();s.panel=Panel::Help;if !profile_test{s.settings.set_percent(65.)}
+ }
+ if frame==194{
      get_screen_data().export_png("test-controls.png");break
  }
  s.smoke_frame=frame+1;

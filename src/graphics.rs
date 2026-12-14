@@ -4,6 +4,7 @@ mod sky;
 mod keep;
 mod gear;
 mod shadow;
+mod contact;
 mod toon;
 #[cfg(not(skinned))]
 mod characters;
@@ -559,6 +560,11 @@ impl Graphics{
     #[cfg(skinned)] self.draw_actor(p,&self.anims[&p.id].clone(),time,cam.position);
   }
   if let Some((o,_,item,_))=p.drop{self.weapon(o+Y*(0.25+0.07*(time*3.).sin()),Quat::from_rotation_y(time),item,0.,0.55)}
+ }
+ for p in w.p.iter().filter(visible) {
+     if let Some(hit)=p.contact {
+         if p.id!=me.id||view!=0{self.contact(hit,cam.position);}
+     }
  }
  for b in &w.arrows{if b.owner==me.id||b.target==me.id{
  let d=b.v.normalize_or_zero();self.rod(b.pos,b.pos-d*0.66,0.022,TAN);self.ball(b.pos,Vec3::splat(0.052),SILVER);
