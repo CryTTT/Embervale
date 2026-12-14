@@ -59,7 +59,7 @@ pub fn drive(s: &mut Client) {
 
 pub struct Run {
     times: Vec<f32>,
-    frames: Option<std::fs::File>,
+    frames: Option<std::io::BufWriter<std::fs::File>>,
     events: Vec<(u32, usize)>,
     before: [i32; 2],
     charge: f32,
@@ -69,7 +69,12 @@ impl Run {
     pub fn new(record: bool) -> Self {
         Self {
             times: Vec::new(),
-            frames: record.then(|| std::fs::File::create("test-duel.rgba").unwrap()),
+            frames: record.then(|| {
+                std::io::BufWriter::with_capacity(
+                    4_000_000,
+                    std::fs::File::create("test-duel.rgba").unwrap(),
+                )
+            }),
             events: Vec::new(),
             before: [100; 2],
             charge: 0.,
@@ -82,7 +87,10 @@ impl Run {
             if n % 2 == 0 {
                 let frame = get_screen_data();
                 assert_eq!((frame.width, frame.height), (1280, 720));
-                file.write_all(&frame.bytes).unwrap();
+                // Macroquad reads OpenGL rows from the bottom. Raw video uses top-down rows.
+                for row in frame.bytes.chunks_exact(frame.width as usize * 4).rev() {
+                    file.write_all(row).unwrap();
+                }
             }
             let p = &s.actual.p[0];
             let q = &s.actual.p[1];

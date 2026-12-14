@@ -1,6 +1,8 @@
 //! Mixamo bind-space animation. Skinning is local to rendering, never sent over the network.
 use super::*;
 use macroquad::miniquad::Comparison;
+#[path = "stance.rs"]
+mod stance;
 
 type Joint = (String, i32, Vec3);
 type Point = (Vec3, Vec3, [usize; 4], [f32; 4]);
@@ -41,6 +43,7 @@ struct Part {
     points: Vec<Point>,
     faces: Vec<Section>,
     arm: Vec<Section>,
+    left: Vec<Section>,
 }
 #[derive(Default)]
 struct SkinFrame {
@@ -119,22 +122,27 @@ impl Actors {
             for (name, points, faces) in surfaces {
                 let texture = Texture2D::from_file_with_format(skin(&name), Some(ImageFormat::Png));
                 texture.set_filter(FilterMode::Linear);
-                let arm: Vec<_> = faces
-                    .chunks_exact(3)
-                    .filter(|tri| {
-                        tri.iter().all(|&(i, _, _)| {
-                            let name = &joints[points[i].2[0]].0;
-                            name.starts_with("RightHand") || name == "RightForeArm"
+                let sleeve = |hand: &str, elbow: &str| {
+                    faces
+                        .chunks_exact(3)
+                        .filter(|tri| {
+                            tri.iter().all(|&(i, _, _)| {
+                                let name = &joints[points[i].2[0]].0;
+                                name.starts_with(hand) || name == elbow
+                            })
                         })
-                    })
-                    .flatten()
-                    .copied()
-                    .collect();
+                        .flatten()
+                        .copied()
+                        .collect::<Vec<_>>()
+                };
+                let arm = sleeve("RightHand", "RightForeArm");
+                let left = sleeve("LeftHand", "LeftForeArm");
                 parts.push(Part {
                     points,
                     faces: sections(&faces),
                     texture,
                     arm: sections(&arm),
+                    left: sections(&left),
                 });
             }
             let tracks = clips
@@ -229,15 +237,28 @@ impl Actors {
                 *dest = (pos, n);
             }
         }
-        let wrist = pose[actor.hand].1;
-        let grip = wrist.lerp(pose[actor.knuckle].1, 0.8);
+        // The bow belongs in the support hand. The drawing hand follows the string.
+        let bow = equipment(p) == 2;
+        let (hand, knuckle, elbow, side) = if bow {
+            (
+                actor.joint("LeftHand"),
+                actor.joint("LeftHandMiddle1"),
+                actor.joint("LeftForeArm"),
+                -1.,
+            )
+        } else {
+            (actor.hand, actor.knuckle, actor.elbow, 1.)
+        };
+        let wrist = pose[hand].1;
+        let grip = wrist.lerp(pose[knuckle].1, 0.8);
         let root = Quat::from_rotation_y(-p.yaw);
-        let lift = (-floor).clamp(-0.18, 0.18) * (1. - anim.air_blend) - anim.land_squash - p.low;
+        let lift = (-floor).clamp(-0.055, 0.055) * (1. - anim.air_blend);
         let origin = p.pos + Y * lift;
         frame.grip = origin + root * grip;
-        let axis = (wrist - pose[actor.elbow].1).normalize();
+        let axis = (wrist - pose[elbow].1).normalize();
         frame.arm_alignment =
-            Quat::from_rotation_arc(axis, vec3(-0.18, 0.34, -0.93).normalize()) * root.inverse();
+            Quat::from_rotation_arc(axis, vec3(-0.18 * side, 0.34, -0.93).normalize())
+                * root.inverse();
         for positions in &mut frame.points {
             for (x, n) in positions {
                 *x = origin + root * *x;
@@ -255,7 +276,11 @@ impl Actors {
         let mesh = &mut self.scratch;
         for (part, positions) in actor.parts.iter().zip(&frame.points) {
             let pieces = if first.is_some() {
-                &part.arm
+                if equipment(p) == 2 {
+                    &part.left
+                } else {
+                    &part.arm
+                }
             } else {
                 &part.faces
             };
@@ -365,8 +390,10 @@ impl Actor {
         let local = Quat::from_rotation_y(p.yaw) * a.smooth_vel.extend(0.).xzy();
         let sideways = local.x.abs() / (local.x.abs() + local.z.abs()).max(0.01);
         let side = if local.x < 0. { 6 } else { 7 };
-        let attack = (1. - p.attack / 0.22).clamp(0., 1.);
-        let swing = (attack * PI).sin().max(0.);
+        let stroke = a.action.cut(p, a.init);
+        let lean = Quat::from_rotation_y(p.yaw) * a.action.lean.extend(0.).xzy();
+        let guard = a.action.guard;
+        let weight_shift = phase * TAU;
         let item = equipment(p);
         let mut pose: Skeleton = Vec::with_capacity(self.joints.len());
         for (i, (name, parent, rest)) in self.joints.iter().enumerate() {
@@ -374,15 +401,18 @@ impl Actor {
             let idle = get(0, time * 30. / 298. + (p.id % 17) as f32 * 0.09, true);
             let forward = get(1, phase, true).slerp(get(2, phase, true), run);
             let along = if local.z > 0. {
-                get(8, phase, true)
+                get(8, phase + 0.46, true)
             } else {
                 forward
             };
-            let gait = along.slerp(get(side, phase, true), sideways);
+            let gait = along.slerp(get(side, phase + 0.335, true), sideways);
             let mut q = idle
                 .slerp(gait, amount)
                 .slerp(get(3, 0.5 - p.vel.y / 17.3, false), a.air_blend);
             let lower = name.contains("Leg") || name.contains("Foot") || name.contains("Toe");
+            if item == 2 && name.starts_with("LeftHand") && name != "LeftHand" {
+                q = get(9, 0.68, false);
+            }
             if item != 0 && name.starts_with("RightHand") && name != "RightHand" {
                 q = get(4, 0.44, false);
             }
@@ -393,46 +423,46 @@ impl Actor {
                 } else if name.starts_with("Spine") {
                     q = q.slerp(ready, 0.22);
                 }
-                q = q.slerp(get(4, attack, false), swing * 0.96);
-            }
-            if item == 2 && p.charge > 0. && !lower {
                 q = q.slerp(
-                    get(9, 0.14 + 0.48 * p.charge, false),
-                    (p.charge * 4.).min(1.),
+                    get(4, 0.045 + stroke.travel * 0.92, false),
+                    stroke.weight * 0.96,
                 );
             }
+            if item == 2 && a.action.aim > 0. && !lower {
+                q = q.slerp(get(9, 0.14 + 0.57 * a.action.draw, false), a.action.aim);
+            }
             if name == "Spine" {
-                q *= Quat::from_rotation_x(-p.low * 1.7 - a.land_squash);
+                q = Quat::from_rotation_x(
+                    lean.z - p.low * 1.32 - a.land_squash * 1.16 - guard * 0.06,
+                ) * Quat::from_rotation_y(
+                    (a.yaw_vel * 0.019).clamp(-0.14, 0.14) + 0.11 * stroke.sign * stroke.wind,
+                ) * Quat::from_rotation_z(-lean.x)
+                    * q;
+            }
+            if name == "Spine2" {
+                q = Quat::from_rotation_x((p.pitch * 0.23).clamp(-0.24, 0.25)) * q;
             }
             if name == "Head" {
                 q = Quat::from_rotation_x(p.pitch * 0.75) * q
             }
             q = reaction.rotation(name) * q;
-            let (mut rotation, position) = if *parent < 0 {
-                (q, *rest)
+            let (rotation, position) = if *parent < 0 {
+                let planted = 1. - a.air_blend;
+                let roll = weight_shift.sin() * 0.028 * amount;
+                let step =
+                    0.07 * amount + 0.035 * run + 0.022 * amount * (weight_shift * 2. - 0.5).sin();
+                let settle = a.land_squash + p.low + guard * 0.038 + 0.026 * reaction.brace;
+                let hips = vec3(roll, -step - 0.035 - settle, 0.055 * guard) * planted;
+                (q, *rest + hips)
             } else {
                 let parent = *parent as usize;
                 let (r, x) = pose[parent];
                 (r * q, x + r * (*rest - self.joints[parent].2))
             };
-            // Aim constraints operate on the chain before its children inherit the rotation.
-            if p.blocking || p.charge > 0. {
-                let target = match name.as_str() {
-                    "RightArm" => Some(vec3(0.35, -0.52, -0.78)),
-                    "RightForeArm" if p.blocking => Some(vec3(-0.82, 0.5, -0.2)),
-                    "RightForeArm" => Some(vec3(-0.45, 0.42, -0.8)),
-                    "LeftArm" if p.charge > 0. => Some(vec3(-0.55, -0.5, -0.6)),
-                    "LeftForeArm" if p.charge > 0. => Some(vec3(0.65, 0.6, p.charge - 0.45)),
-                    _ => None,
-                };
-                if let Some(target) = target {
-                    let axis = (self.joints[i + 1].2 - *rest).normalize();
-                    rotation =
-                        Quat::from_rotation_arc(rotation * axis, target.normalize()) * rotation;
-                }
-            }
             pose.push((rotation.normalize(), position));
         }
+        self.ground_feet(&mut pose, a, p, local);
+        self.arms(&mut pose, a, p);
         pose
     }
 }
@@ -440,24 +470,40 @@ impl Actor {
 impl Graphics {
     pub(super) fn cast_actor(&mut self, p: &Hero, a: &AnimState, t: f32) {
         let at = self.actors.prepare(p, a, t);
-        self.equipped(p, at);
+        self.equipped(p, a, at);
     }
-    pub(super) fn draw_actor(&mut self, p: &Hero, t: f32, eye: Vec3) {
+    pub(super) fn draw_actor(&mut self, p: &Hero, a: &AnimState, t: f32, eye: Vec3) {
         let at = self.actors.draw(p, eye, None);
         self.toon.begin(eye, t, true);
-        self.equipped(p, at);
+        self.equipped(p, a, at);
     }
-    fn equipped(&mut self, p: &Hero, at: Vec3) {
+    fn equipped(&mut self, p: &Hero, a: &AnimState, at: Vec3) {
         let item = equipment(p);
-        let swing = (PI * p.attack / 0.22).sin();
-        let rot = Quat::from_rotation_y(-p.yaw)
-            * Quat::from_rotation_z(if p.blocking {
-                1.26
-            } else {
-                -0.94 + 1.94 * swing
-            })
-            * Quat::from_rotation_x(if item == 2 { 0. } else { -0.43 - 1.25 * swing });
-        self.weapon(at, rot, item, p.charge, 0.82);
+        let stroke = a.action.cut(p, a.init);
+        let grip = Quat::from_rotation_y(-p.yaw);
+        let turn = Quat::from_rotation_x(p.pitch.clamp(-1.18, 1.18));
+        let ready = Quat::from_rotation_z(-0.58 + 0.045 * a.yaw_vel)
+            * Quat::from_rotation_x(
+                -0.58 + 0.21 * stroke.wind + 0.038 * a.stride_phase.cos() * a.smooth_vel.length(),
+            );
+        let guard = Quat::from_rotation_z(1.1) * Quat::from_rotation_x(-0.18);
+        let sweep = vec3(
+            0.91 - 1.93 * stroke.travel,
+            0.84 - stroke.travel * 1.15,
+            -0.42 - stroke.force * 1.12,
+        );
+        let cut = Quat::from_rotation_arc(Y, sweep.normalize());
+        let local = if item == 2 {
+            turn * Quat::from_rotation_z(
+                0.38 * (1. - a.action.aim) + 0.035 + 0.07 * a.action.release,
+            )
+        } else if item == 3 {
+            Quat::from_rotation_x(-0.34 + 0.83 * stroke.wind - 1.24 * stroke.force)
+        } else {
+            I.slerp(turn, 0.42) * ready.slerp(guard, a.action.guard).slerp(cut, stroke.weight)
+        };
+        let rot = grip * local;
+        self.weapon(at, rot, item, a.action.draw, 0.82);
         if item == 3 {
             self.line_to_float(at + rot * vec3(0., 0.82, -0.09), p)
         }
@@ -472,34 +518,73 @@ impl Graphics {
         sway: f32,
     ) -> (Vec3, Quat) {
         let turn = Quat::from_rotation_y(-p.yaw) * Quat::from_rotation_x(p.pitch);
-        let phase = 1. - (p.attack / 0.22).clamp(0., 1.);
-        let swing = (phase * PI).sin();
         let fit = (screen_width() / screen_height().max(1.) / 1.45).min(1.);
         let anim = self.anims.get(&p.id).copied().unwrap_or_default();
+        let act = anim.action;
+        let stroke = act.cut(p, anim.init);
         let hit = Reaction::new(p, &anim);
-        let offset = vec3(
-            0.36 - 0.26 * swing + 0.022 * sway,
-            -0.246 + 0.11 * swing - 0.023 * sway.abs() + 0.009 * (t * 2.7).sin(),
-            -0.59 - p.charge * 0.18 - swing * 0.13,
+        let lag = vec3(-anim.yaw_vel * 0.004, -anim.land_squash * 0.34, 0.);
+        let bob = vec3(
+            0.018 * sway,
+            -0.018 * sway.abs() + 0.004 * (t * 2.7).sin(),
+            0.,
         );
-        let offset = offset + vec3(hit.lean.x * 0.052, -hit.brace * 0.046, hit.lean.y * 0.048);
+        let recoil = vec3(hit.lean.x * 0.052, -hit.brace * 0.046, hit.lean.y * 0.048);
+        let (offset, local) = if item == 2 {
+            let offset = vec3(
+                -0.355 + 0.18 * act.aim,
+                -0.244 + 0.125 * act.aim,
+                -0.65 - 0.145 * act.aim + 0.045 * act.release,
+            );
+            let tilt = 0.21 - 0.12 * act.aim + 0.12 * act.release;
+            (
+                offset,
+                Quat::from_rotation_z(tilt) * Quat::from_rotation_x(0.13 * act.release),
+            )
+        } else if item == 3 {
+            (
+                vec3(
+                    0.31,
+                    -0.274 + 0.06 * stroke.wind,
+                    -0.59 - 0.12 * stroke.force,
+                ),
+                Quat::from_rotation_z(0.16)
+                    * Quat::from_rotation_x(-0.38 - 1.03 * stroke.force + 0.65 * stroke.wind),
+            )
+        } else {
+            let ready = vec3(0.358, -0.26, -0.602);
+            let guard = vec3(0.255, -0.185, -0.61);
+            let across = vec3(
+                0.425 - 0.427 * stroke.travel,
+                -0.15 - 0.086 * stroke.travel,
+                -0.59 - 0.19 * stroke.force,
+            );
+            let anchor = ready.lerp(guard, act.guard).lerp(across, stroke.weight);
+            let blade = Quat::from_rotation_z(0.22 - 0.33 * stroke.wind)
+                * Quat::from_rotation_x(-0.38 + 0.17 * stroke.wind);
+            let cover = Quat::from_rotation_z(1.16) * Quat::from_rotation_x(-0.12);
+            let axis = vec3(
+                0.39 - 1.55 * stroke.travel,
+                0.83 - 0.98 * stroke.travel,
+                -0.56 - stroke.force * 1.25,
+            );
+            let slash = Quat::from_rotation_arc(Y, axis.normalize());
+            (
+                anchor,
+                blade.slerp(cover, act.guard).slerp(slash, stroke.weight),
+            )
+        };
+        let offset = offset + bob + lag + recoil;
         let anchor = eye + turn * offset;
         let arm_anchor = eye + turn * vec3(offset.x * fit, offset.y, offset.z);
-        let rot = turn
-            * Quat::from_rotation_z(0.13 * hit.twist)
-            * Quat::from_rotation_z(if p.blocking {
-                1.23
-            } else {
-                0.18 + 1.18 * swing
-            })
-            * Quat::from_rotation_x(-0.32 - swing * 0.93);
+        let rot = turn * Quat::from_rotation_z(0.13 * hit.twist) * local;
         self.actors.draw(p, eye, Some((arm_anchor, turn)));
         self.toon.begin(eye, t, true);
         self.weapon(
             anchor,
             rot,
             item,
-            p.charge,
+            act.draw,
             if item == 1 { 0.64 } else { 0.54 },
         );
         (anchor, rot)
@@ -599,6 +684,55 @@ mod tests {
                 let j = *parent as usize;
                 let length = rest.distance(actor.joints[j].2);
                 assert!((length - hit[i].1.distance(hit[j].1)).abs() < 0.0001);
+            }
+            let right = actor.joint("RightFoot");
+            let left = actor.joint("LeftFoot");
+            for dir in [
+                Vec2::X,
+                -Vec2::X,
+                Vec2::Y,
+                -Vec2::Y,
+                vec2(-1., -1.).normalize(),
+            ] {
+                let mut a = AnimState {
+                    action: action::Action::rested(),
+                    init: true,
+                    ..Default::default()
+                };
+                p.pos = Vec3::ZERO;
+                p.yaw = 0.;
+                p.vel = dir.extend(0.).xzy() * 4.3;
+                a.smooth_vel = p.vel.xz();
+                let mut anchor = None;
+                for frame in 0..72 {
+                    let u = frame as f32 / 72.;
+                    a.stride_phase = u * TAU;
+                    let pose = actor.pose(&clips, &p, &a, u);
+                    assert!(
+                        pose[left].1.x < pose[right].1.x,
+                        "feet crossed {dir:?} {frame} {:?} {:?}",
+                        pose[left].1,
+                        pose[right].1
+                    );
+                    for (i, (_, parent, rest)) in actor.joints.iter().enumerate() {
+                        if *parent < 0 {
+                            continue;
+                        }
+                        let j = *parent as usize;
+                        assert!(pose[i].0.is_normalized());
+                        let length = rest.distance(actor.joints[j].2);
+                        assert!((length - pose[i].1.distance(pose[j].1)).abs() < 0.0001);
+                    }
+                    if (0.625..0.705).contains(&u) {
+                        let world = pose[right].1.xz() + dir * u * TAU / cadence(4.3);
+                        let start = *anchor.get_or_insert(world);
+                        assert!(
+                            world.distance(start) < 0.069,
+                            "stance foot slid {dir:?} {}",
+                            world.distance(start)
+                        );
+                    }
+                }
             }
         }
     }

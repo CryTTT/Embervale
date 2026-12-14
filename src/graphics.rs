@@ -1,3 +1,5 @@
+#[cfg(skinned)]
+mod action;
 mod sky;
 mod keep;
 mod shadow;
@@ -67,6 +69,7 @@ const SHADOW_RING:[(f32,f32);12]=[
 ];
 #[derive(Clone,Copy,Default)]
 struct AnimState{
+ #[cfg(skinned)] action:action::Action,
  prev_pos:Vec3,
  hit_direction:Vec3,
  last_flash:f32,
@@ -86,6 +89,10 @@ struct AnimState{
 }
 impl AnimState{
  fn step(&mut self,p:&Hero,dt:f32)->bool{
+  #[cfg(skinned)] {
+   if !self.init || p.pos.distance_squared(self.prev_pos)>4.{self.action=action::Action::rested();}
+   self.action.advance(p,dt,self.smooth_vel);
+  }
   // Preserve the launch direction even after floor friction removes the impulse.
   if p.flash>self.last_flash || (!self.init && p.impact_time>0.) {
    self.hit_direction=p.kb.xz().normalize_or_zero().extend(0.).xzy();
@@ -556,7 +563,7 @@ impl Graphics{
       let anim=self.anims[&p.id];
       self.hero(p,&anim,time,p.id==me.id);
     }
-    #[cfg(skinned)] self.draw_actor(p,time,cam.position);
+    #[cfg(skinned)] self.draw_actor(p,&self.anims[&p.id].clone(),time,cam.position);
   }
   if let Some((o,_,item,_))=p.drop{self.weapon(o+Y*(0.25+0.07*(time*3.).sin()),Quat::from_rotation_y(time),item,0.,0.55)}
  }
