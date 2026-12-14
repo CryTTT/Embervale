@@ -17,6 +17,10 @@ use crate::game::*;
 use std::collections::HashMap;
 use std::f32::consts::{PI,TAU};
 pub fn color(hex:u32)->Color{Color::from_hex(hex)}
+fn aim_point(me:&Hero)->Vec3 {
+ let focus=match me.weapon(){2=>14.,3=>6.,_=>REACH};
+ me.eye()+look(me.yaw,me.pitch)*focus
+}
 // Use a real repeat sampler so the GPU can choose a continuous mip level
 // across tile edges. This avoids high-frequency flicker during fast strafes.
 fn surface(tex:&Texture2D,repeat:bool){
@@ -469,15 +473,15 @@ impl Graphics{
      hero.pitch=-0.02;
      hero.gear[0]=if mode==1{2}else{1};
      let scene=World{p:vec![hero.clone()],..Default::default()};
-     self.render(&scene,&hero,3,time,0.);
+     self.render(&scene,&hero,3,time,68.,false);
  }
 
- pub fn render(&mut self,w:&World,me:&Hero,view:u8,time:f32,extra:f32)->Camera3D{
+ pub fn render(&mut self,w:&World,me:&Hero,view:u8,time:f32,fov:f32,bob:bool)->Camera3D{
  let f=look(me.yaw,me.pitch);let right=forward(me.yaw+PI*0.5);
  #[cfg(not(skinned))] let up=right.cross(f);
- let sway=me.gait.sin()*(me.vel.xz().length()/5.).min(1.);
- let eye=me.eye()+Y*(sway*0.013);
- let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:(68.+extra).to_radians(),z_far:150.,z_near:0.025,..Default::default()};
+ let sway=if bob{me.gait.sin()*(me.vel.xz().length()/5.).min(1.)}else{0.};
+ let eye=me.eye();
+ let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:fov.to_radians(),z_far:150.,z_near:0.025,..Default::default()};
  if view==3{
      let ratio=screen_width()/screen_height().max(1.);
      let arm=3.89*(1.7778/ratio).max(1.);
@@ -487,13 +491,15 @@ impl Graphics{
      cam.fovy=41.0f32.to_radians();
  }else if view!=0{
  let back=if view==1{-1.}else{1.};
- let mut arm=f*back*3.45+Y*0.68+right*0.72;
+ // Frame the character at a consistent size across vertical fields of view.
+ let distance=(3.45*34f32.to_radians().tan()/(cam.fovy*0.5).tan()).clamp(1.7,5.2);
+ let mut arm=f*back*distance+Y*0.68+right*0.72;
  if me.course.is_none(){
    let limit=ARENA_LIMIT+0.35;
    for j in [0,2]{if (eye[j]+arm[j]).abs()>limit{arm*=((limit*arm[j].signum()-eye[j])/arm[j]).clamp(0.07,1.)}}
  }
  cam.position=eye+arm;cam.position.y=cam.position.y.max(0.32);
- cam.target=if view==1{eye-Y*0.52+f*if me.weapon()==2{9.}else{3.}}else{eye-Y*0.38};
+ cam.target=if view==1{aim_point(me)}else{eye-Y*0.38};
  }
  let dt=if self.last_time>0.{(time-self.last_time).clamp(0.0005,0.05)}else{1./60.};
  self.last_time=time;
@@ -559,6 +565,13 @@ impl Graphics{
  self.ball(b.pos-d*0.62,Vec3::splat(0.055),SNOW)
  }}
  if view==0{
+ // Draw the world at the selected FOV. A separate projection for the hands
+ // keeps them the same on screen through a sprint or a change to wide FOV.
+ for m in &self.batches[..self.active_batches]{if !m.indices.is_empty(){draw_mesh(m)}}
+ self.begin_batches();
+ let hands=Camera3D{position:eye,target:eye+f,up:Y,fovy:68.0f32.to_radians(),z_near:cam.z_near,z_far:cam.z_far,..Default::default()};
+ set_camera(&hands);
+ self.toon.begin(eye,time,true);
  // Project the hand and gear as a close foreground layer. Near scenery and
  // opponents no longer cut through the blade when the camera moves.
  let first=self.active_batches-1;
@@ -596,7 +609,18 @@ impl Graphics{
          v.position=eye+(delta+right*horizontal*(fit-1.))*0.21;
      }
  }
- if item==3{self.line_to_float(anchor+r*vec3(0.,0.54,-0.0594),me);}
+ if item==3&&me.float.is_some(){
+     for m in &self.batches[..self.active_batches]{if !m.indices.is_empty(){draw_mesh(m)}}
+     self.begin_batches();
+     set_camera(&cam);
+     self.toon.begin(eye,time,true);
+     let tip=anchor+r*vec3(0.,0.54,-0.0594)-eye;
+     let along=f*tip.dot(f);
+     let fit=(aspect/1.45).min(1.);
+     let transverse=tip-along+right*tip.dot(right)*(fit-1.);
+     let projected=along+transverse*(cam.fovy*0.5).tan()/(hands.fovy*0.5).tan();
+     self.line_to_float(eye+projected,me);
+ }
  }
  for m in &self.batches[..self.active_batches]{draw_mesh(m)}
  self.toon.end();
@@ -624,6 +648,17 @@ impl Graphics{
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]
+ fn shoulder_view_converges_on_the_real_attack_ray(){
+    let mut h=Hero::new(1,"Test".into(),0);
+    for pitch in [-1.46,-0.5,0.,0.5,1.46]{
+       h.yaw=0.43;h.pitch=pitch;
+       let aim=look(h.yaw,h.pitch);
+       let range=aim_point(&h)-h.eye();
+       assert!((range.length()-REACH).abs()<1e-5);
+       assert!(range.normalize().distance(aim)<1e-5);
+    }
+ }
  #[test]
  fn landing_triggers_once_per_jump_across_framerates(){
   for fps in [30,60,120,144,240]{
