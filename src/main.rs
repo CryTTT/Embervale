@@ -442,6 +442,11 @@ fn main(){
      s.actual.p[1].bot=false;
      s.actual.p[1].waiting=false;
  }
+ if frame==153{
+     assert!(s.visible.p.iter().any(|p|p.flash>0.3));
+     get_screen_data().export_png("test-recoil.png");
+ }
+ if frame==165{get_screen_data().export_png("test-recover.png");}
  if frame==185{
      assert_eq!(s.actual.p[1].hp,88);
      assert_eq!(s.actual.p[0].combo,2);

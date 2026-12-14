@@ -145,9 +145,11 @@ impl Actors {
                     depth_test: Comparison::LessOrEqual,
                     ..Default::default()
                 },
+                textures: vec!["SunDepth".into()],
                 uniforms: vec![
                     UniformDesc::new("Eye", UniformType::Float3),
                     UniformDesc::new("Hit", UniformType::Float1),
+                    UniformDesc::new("Metal", UniformType::Float1),
                 ],
                 ..Default::default()
             },
@@ -159,6 +161,10 @@ impl Actors {
             shader,
             scratch: blank(),
         }
+    }
+
+    pub(super) fn sun(&self, map: Texture2D) {
+        self.shader.set_texture("SunDepth", map);
     }
 
     fn draw(
@@ -207,29 +213,30 @@ impl Actors {
         };
         self.shader.set_uniform("Eye", eye);
         self.shader
-            .set_uniform("Hit", ((p.flash - 0.32) * 5.).clamp(0., 0.8));
+            .set_uniform("Metal", [0.84f32, 0.16, 0.58, 0.05][p.skin.min(3)]);
+        self.shader
+            .set_uniform("Hit", pulse(0.5 - p.flash, 0.028, 0.135) * 0.23);
         gl_use_material(&self.shader);
         let mesh = &mut self.scratch;
-        for part in &actor.parts {
+        for part in &mut actor.parts {
             let faces = if first.is_some() {
                 &part.arm
             } else {
                 &part.faces
             };
             mesh.texture = Some(part.texture.clone());
+            // Transform each skinned vertex once, then expand the UV seams.
+            for (x, n) in &mut part.deformed {
+                *x = origin + rot * *x * scale;
+                *n = rot * *n;
+            }
             for chunk in faces.chunks(4950) {
                 mesh.vertices.clear();
                 mesh.indices.clear();
                 for &(index, u, v) in chunk {
                     let (x, n) = part.deformed[index];
                     mesh.indices.push(mesh.vertices.len() as u16);
-                    mesh.vertices.push(vtx(
-                        origin + rot * x * scale,
-                        vec2(u, v),
-                        WHITE,
-                        rot * n,
-                        0.,
-                    ));
+                    mesh.vertices.push(vtx(x, vec2(u, v), WHITE, n, 0.));
                 }
                 draw_mesh(mesh);
             }
@@ -239,8 +246,67 @@ impl Actors {
     }
 }
 
+// Local axes: positive Z is behind the player, positive X is their right.
+#[derive(Default, Clone, Copy)]
+struct Reaction {
+    lean: Vec2,
+    twist: f32,
+    brace: f32,
+}
+fn pulse(t: f32, peak: f32, end: f32) -> f32 {
+    let x = (t / peak).min((end - t) / (end - peak)).clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+impl Reaction {
+    fn new(p: &Hero, a: &AnimState) -> Self {
+        let t = 0.5 - p.flash;
+        let d = (Quat::from_rotation_y(p.yaw) * a.hit_direction).xz();
+        let strength = a.hit_strength;
+        let kick = pulse(t, 0.068, 0.265);
+        let recovery = pulse(t - 0.15, 0.115, 0.29);
+        let sign = if d.x.abs() > 0.12 {
+            d.x.signum()
+        } else if p.id % 2 == 0 {
+            1.
+        } else {
+            -1.
+        };
+        Self {
+            lean: d * strength * (kick - 0.23 * recovery),
+            twist: sign * strength * (pulse(t, 0.092, 0.315) - 0.16 * recovery),
+            brace: strength * pulse(t, 0.132, 0.406),
+        }
+    }
+    fn rotation(self, name: &str) -> Quat {
+        let pitch = self.lean.y;
+        let side = self.lean.x;
+        let (x, y, z) = match name {
+            "Spine" => (
+                0.16 * pitch - 0.07 * self.brace,
+                0.075 * self.twist,
+                -0.16 * side,
+            ),
+            "Spine2" => (0.14 * pitch, 0.13 * self.twist, -0.15 * side),
+            "Neck" => (
+                0.12 * pitch - 0.14 * self.brace,
+                -0.075 * self.twist,
+                -0.09 * side,
+            ),
+            "RightArm" => (0.18 * self.brace, 0., 0.18 * self.brace),
+            "LeftArm" => (0.14 * self.brace, 0., -0.22 * self.brace),
+            "RightUpLeg" => (0.29 * self.brace, 0., 0.10 * self.brace),
+            "LeftUpLeg" => (-0.06 * self.brace, 0., -0.09 * self.brace),
+            "RightLeg" => (-0.44 * self.brace, 0., 0.),
+            "LeftLeg" => (-0.12 * self.brace, 0., 0.),
+            _ => return I,
+        };
+        Quat::from_rotation_z(z) * Quat::from_rotation_y(y) * Quat::from_rotation_x(x)
+    }
+}
+
 impl Actor {
     fn pose(&self, clips: &[Clip], p: &Hero, a: &AnimState, time: f32) -> Skeleton {
+        let reaction = Reaction::new(p, a);
         let speed = a.smooth_vel.length();
         let run = ((speed - 3.5) / 2.).clamp(0., 1.);
         let amount = (speed / 1.25).min(1.);
@@ -290,6 +356,7 @@ impl Actor {
             if name == "Head" {
                 q = Quat::from_rotation_x(p.pitch * 0.75) * q
             }
+            q = reaction.rotation(name) * q;
             let (mut rotation, position) = if *parent < 0 {
                 (q, *rest)
             } else {
@@ -336,17 +403,6 @@ impl Graphics {
         if item == 3 {
             self.line_to_float(at + rot * vec3(0., 0.82, -0.09), p)
         }
-        if p.flash > 0.29 {
-            for i in 0..10 {
-                let angle = i as f32 * 2.4;
-                let d = (0.5 - p.flash) * 3.;
-                self.ball_tiny(
-                    p.pos + Y * 1.14 + vec3(angle.sin(), angle.cos(), (angle * 2.).cos()) * d,
-                    Vec3::splat(0.028),
-                    if p.crit { GOLD } else { SNOW },
-                );
-            }
-        }
     }
 
     pub(super) fn draw_hands(
@@ -361,20 +417,24 @@ impl Graphics {
         let phase = 1. - (p.attack / 0.22).clamp(0., 1.);
         let swing = (phase * PI).sin();
         let fit = (screen_width() / screen_height().max(1.) / 1.45).min(1.);
+        let anim = self.anims.get(&p.id).copied().unwrap_or_default();
+        let hit = Reaction::new(p, &anim);
         let offset = vec3(
             0.36 - 0.26 * swing + 0.022 * sway,
             -0.246 + 0.11 * swing - 0.023 * sway.abs() + 0.009 * (t * 2.7).sin(),
             -0.59 - p.charge * 0.18 - swing * 0.13,
         );
+        let offset = offset + vec3(hit.lean.x * 0.052, -hit.brace * 0.046, hit.lean.y * 0.048);
         let anchor = eye + turn * offset;
         let arm_anchor = eye + turn * vec3(offset.x * fit, offset.y, offset.z);
-        let rot =
-            turn * Quat::from_rotation_z(if p.blocking {
+        let rot = turn
+            * Quat::from_rotation_z(0.13 * hit.twist)
+            * Quat::from_rotation_z(if p.blocking {
                 1.23
             } else {
                 0.18 + 1.18 * swing
-            }) * Quat::from_rotation_x(-0.32 - swing * 0.93);
-        let anim = self.anims.get(&p.id).copied().unwrap_or_default();
+            })
+            * Quat::from_rotation_x(-0.32 - swing * 0.93);
         self.actors.draw(p, &anim, t, eye, Some((arm_anchor, turn)));
         self.toon.begin(eye, t, true);
         self.weapon(
@@ -391,6 +451,29 @@ impl Graphics {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hit_is_directional_and_recovers_without_playing_a_jump() {
+        let mut p = Hero::new(1, String::new(), 0);
+        p.yaw = 0.;
+        p.pos = Vec3::ZERO;
+        let mut a = AnimState::default();
+        a.step(&p, 1. / 60.);
+        p.flash = 0.43;
+        p.kb = Vec3::X * 8.;
+        p.pos = vec3(0.18, 0.24, 0.);
+        p.impact_time = 0.025;
+        a.step(&p, 1. / 60.);
+        let reaction = Reaction::new(&p, &a);
+        assert!(reaction.lean.x > 0.9 && reaction.lean.y.abs() < 0.01);
+        assert_eq!(a.air_blend, 0.);
+        assert_eq!(a.smooth_vel, Vec2::ZERO);
+        p.flash = 0.;
+        let end = Reaction::new(&p, &a);
+        assert_eq!(end.rotation("Spine"), I);
+        p.impact_time = 0.;
+        a.step(&p, 1. / 60.);
+        assert!(a.air_blend > 0.);
+    }
     #[test]
     fn all_clips_are_animated_and_have_valid_rotations() {
         let clips: Vec<Clip> =

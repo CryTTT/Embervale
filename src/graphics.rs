@@ -1,5 +1,6 @@
 mod sky;
 mod keep;
+mod shadow;
 mod toon;
 #[cfg(not(skinned))]
 mod characters;
@@ -67,6 +68,9 @@ const SHADOW_RING:[(f32,f32);12]=[
 #[derive(Clone,Copy,Default)]
 struct AnimState{
  prev_pos:Vec3,
+ hit_direction:Vec3,
+ last_flash:f32,
+ hit_strength:f32,
  prev_yaw:f32,
  yaw_vel:f32,
  smooth_vel:Vec2,
@@ -82,6 +86,12 @@ struct AnimState{
 }
 impl AnimState{
  fn step(&mut self,p:&Hero,dt:f32)->bool{
+  // Preserve the launch direction even after floor friction removes the impulse.
+  if p.flash>self.last_flash || (!self.init && p.impact_time>0.) {
+   self.hit_direction=p.kb.xz().normalize_or_zero().extend(0.).xzy();
+   self.hit_strength=if p.blocking{0.48}else if p.crit{1.15}else{1.};
+  }
+  self.last_flash=p.flash;
   if !self.init||p.pos.distance_squared(self.prev_pos)>4.{
    self.prev_pos=p.pos;self.prev_yaw=p.yaw;
    self.smooth_vel=Vec2::ZERO;
@@ -101,7 +111,7 @@ impl AnimState{
   }
   let mut landed=false;
   if grounded&&!self.was_grounded&&self.air_vy_min< -1.2&&self.land_cooldown<=0.{
-   let impact=(-self.air_vy_min).clamp(1.5,14.)*0.042;
+   let impact=(-self.air_vy_min).clamp(1.5,14.)*if p.flash>0.{0.019}else{0.042};
    self.land_vel+=impact*14.;
    self.land_cooldown=0.14;
    landed=true;
@@ -113,11 +123,14 @@ impl AnimState{
   self.land_vel+=acc*dt;
   self.land_squash=(self.land_squash+self.land_vel*dt).clamp(-0.04,0.22);
 
-  let target_air=if grounded{0.}else{1.};
+  // A damage launch uses its own brace, never the voluntary jumping clip.
+  let target_air=if grounded||p.impact_time>0.{0.}else{1.};
   self.air_blend+=(target_air-self.air_blend)*(1.-(-14.*dt).exp());
 
   // Drive locomotion from actual rendered displacement so wall/obstacle blocking stops feet cleanly
-  let disp_vel=(p.pos-self.prev_pos).xz()/dt;
+  let disp_vel=if p.impact_time>0.||p.flash>0.16{
+   p.vel.xz()
+  }else{(p.pos-self.prev_pos).xz()/dt};
   self.smooth_vel+=(disp_vel-self.smooth_vel)*(1.-(-22.*dt).exp());
   if self.smooth_vel.length_squared()<0.002&&disp_vel.length_squared()<0.002{
    self.smooth_vel=Vec2::ZERO;
@@ -196,7 +209,12 @@ impl Graphics{
  #[cfg(skinned)]
  actors:motion::Actors::new(),
  parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,toon,floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
- s.terrain();s.flush_static();s.building=false;s.begin_batches();s
+ s.terrain();s.flush_static();
+ let sun=shadow::bake(&s.static_world);
+ #[cfg(skinned)]
+ s.actors.sun(sun.clone());
+ s.toon.sun(sun);
+ s.building=false;s.begin_batches();s
  }
  fn begin_batches(&mut self){
   if self.batches.is_empty(){self.batches.push(blank())}
@@ -516,11 +534,11 @@ impl Graphics{
      if local.pos.y>=0.{self.soft_shadow(vec3(p.pos.x,p.floor_height()+0.01,p.pos.z),0.35,0.29,0.3)}
   }else{
   let shadow_scale=(1.-p.pos.y*0.14).clamp(0.45,1.);
-  let shadow_alpha=(0.56-p.pos.y*0.10).clamp(0.12,0.56);
+  let shadow_alpha=(0.53-p.pos.y*0.10).clamp(0.12,0.53);
   let base=vec3(p.pos.x,0.013,p.pos.z);
   for i in 1..=5 {
       let t=i as f32/5.;
-      self.soft_shadow(base+vec3(0.55,0.,1.)*(p.pos.y+t*1.72),0.46*shadow_scale,0.49*shadow_scale,shadow_alpha*0.73);
+      self.soft_shadow(base+vec3(1.18,0.,0.84)*(p.pos.y+t*1.52),0.46*shadow_scale,0.49*shadow_scale,shadow_alpha*0.73);
   }
   self.soft_shadow(vec3(p.pos.x,0.012,p.pos.z),0.56*shadow_scale,0.44*shadow_scale,shadow_alpha);
   }

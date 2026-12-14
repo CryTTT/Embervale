@@ -3,6 +3,7 @@ use macroquad::prelude::*;
 
 pub(super) struct Toon {
     mat: Option<Material>,
+    shadow: Option<Texture2D>,
     // Material only retains raw GPU identifiers.
     _surfaces: [Texture2D; 3],
 }
@@ -48,7 +49,12 @@ impl Toon {
                     )),
                     ..Default::default()
                 },
-                textures: vec!["Stone".into(), "Oak".into(), "Paving".into()],
+                textures: vec![
+                    "Stone".into(),
+                    "Oak".into(),
+                    "Paving".into(),
+                    "SunDepth".into(),
+                ],
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
                     UniformDesc::new("CamPos", UniformType::Float3),
@@ -70,8 +76,16 @@ impl Toon {
         }
         Self {
             mat: mat.ok(),
+            shadow: None,
             _surfaces: [stone, oak, normals],
         }
+    }
+
+    pub(super) fn sun(&mut self, texture: Texture2D) {
+        if let Some(m) = &self.mat {
+            m.set_texture("SunDepth", texture.clone());
+        }
+        self.shadow = Some(texture);
     }
 
     pub(super) fn begin(&self, cam_pos: Vec3, time: f32, haze: bool) {

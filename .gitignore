@@ -9,3 +9,4 @@ test-*.png
 /motion.json
 *.fbx
 /rigs/
+bench-report.txt

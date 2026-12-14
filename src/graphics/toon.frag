@@ -13,6 +13,21 @@ uniform sampler2D Paving;
 uniform vec3 CamPos;
 uniform float HazeOn;
 uniform float Time;
+uniform sampler2D SunDepth;
+float sunlight(vec3 p){
+ vec2 st=(p.xz+p.y*vec2(1.18,.84))/32.+.5;
+ if(any(lessThan(st,vec2(0.)))||any(greaterThan(st,vec2(1.))))return 1.;
+ float z=(p.y+.105)/12.75;
+ vec2 texel=st*1024.-.5;
+ vec2 f=fract(texel);
+ vec2 q=(floor(texel)+.5)/1024.;
+ vec2 dx=vec2(1./1024.,0.);
+ float a=step(texture2D(SunDepth,q).r,z);
+ float b=step(texture2D(SunDepth,q+dx).r,z);
+ float c=step(texture2D(SunDepth,q+dx.yx).r,z);
+ float d=step(texture2D(SunDepth,q+dx+dx.yx).r,z);
+ return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
+}
 void main(){
  vec3 p=v_world;
  vec3 eye=normalize(CamPos-p);
@@ -64,6 +79,9 @@ void main(){
          c*=vec3(.24,.23,.21)+wall*.21;
        }
     }
+    float sun=sunlight(p);
+    float facing=mode<2.5?1.:smoothstep(-.08,.54,dot(n,normalize(vec3(-1.18,1.,-.84))));
+    c*=mix(vec3(.52,.63,.75),vec3(1.31,1.15,.93),sun*facing);
     vec2 folded=vec2(min(xy.x,xy.y),max(xy.x,xy.y));
     float d=length(vec3(folded-vec2(2.98,10.56),p.y-1.73));
     float fire=(.94+.06*sin(Time*9.+p.x*.35))*max(0.,1.-d*.26)/(1.+d*d);
@@ -73,6 +91,8 @@ void main(){
     if(p.y>1.1 && p.y<2.9 && max(abs(p.x),abs(p.z))>10.2 && color.r>.63 && color.g<.79)
        c=vec3(1.,.35+.56*color.g,.055);
  }
- float fog=1.-exp(-max(length(CamPos-p)-7.,0.)*.015*HazeOn);
+ float fog=1.-exp(-max(length(CamPos-p)-5.,0.)*.018*HazeOn);
+ c=c*(1.18-.14*c);
+ c=max(vec3(0.),c-.028);
  gl_FragColor=vec4(mix(c,vec3(.48,.54,.56),fog),color.a);
 }
