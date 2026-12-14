@@ -1,5 +1,9 @@
 # Embervale
 
+[**Download the Windows game**](https://github.com/CryTTT/Embervale/releases/latest/download/Embervale-Windows-x64.zip) · [All releases and checksums](https://github.com/CryTTT/Embervale/releases)
+
+Extract the ZIP, open the Embervale folder and double-click **Embervale.exe**. The Windows x64 release includes the full characters, animations, game audio and arena. The GitHub **Code → Download ZIP** option is for developers and contains source files only.
+
 A native Windows fantasy dueling game built in Rust. Bevy 0.15.3 schedules gameplay and manages player entities. Macroquad handles the window, input and rendering. Blender 4.5 exports the skinned character meshes and animations. Sculta supplies some smaller props.
 
 ## Play
