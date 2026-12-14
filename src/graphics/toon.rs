@@ -57,6 +57,7 @@ impl Toon {
                 ],
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
+                    UniformDesc::new("FireRadius", UniformType::Float1),
                     UniformDesc::new("CamPos", UniformType::Float3),
                     UniformDesc::new("HazeOn", UniformType::Float1),
                 ],
@@ -70,6 +71,7 @@ impl Toon {
         let oak = crate::ui::image(include_bytes!("../../assets/keep/medieval_wood.png"));
         let normals = crate::ui::image(include_bytes!("../../assets/keep/stone_normal.png"));
         if let Ok(shader) = &mat {
+            shader.set_uniform("FireRadius", crate::game::KEEP_RADIUS - 1.24);
             shader.set_texture("Paving", normals.clone());
             shader.set_texture("Stone", stone.clone());
             shader.set_texture("Oak", oak.clone());

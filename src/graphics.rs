@@ -188,13 +188,13 @@ impl Graphics{
  let sky=sky::Sky::new();
  let toon=toon::Toon::new();
  let mut floor=blank();floor.texture=Some(ground);
- // Bake the cool cast shadows from the walls and spires into the courtyard mesh.
+ // Vertex ambient occlusion around the perimeter complements the sunlight depth map.
  const GRID:u16=28;
  for j in 0..=GRID {
      for i in 0..=GRID {
          let uv=vec2(i as f32,j as f32)/GRID as f32;
-         let xz=uv*26.-13.;
-         let shade=((xz.abs().max_element()-7.)*0.19).clamp(0.,0.76);
+         let xz=(uv*2.-1.)*(KEEP_RADIUS+2.);
+         let shade=((xz.abs().max_element()-ARENA_LIMIT+2.)*0.15).clamp(0.,0.76);
          let tint=Color::new(0.89-0.55*shade,0.9-0.51*shade,0.93-0.46*shade,1.);
          floor.vertices.push(vtx(vec3(xz.x,0.,xz.y),uv,tint,Y,2.));
          if i<GRID && j<GRID {
@@ -469,7 +469,7 @@ impl Graphics{
  }
  pub fn showcase(&mut self,skin:usize,mode:usize,time:f32){
      let mut hero=Hero::new(0,String::new(),skin);
-     hero.pos=Vec3::ZERO;
+     hero.pos=vec3(0.75,0.,-KEEP_RADIUS+7.2);
      hero.yaw=PI-0.34+0.15*(time*0.54).sin();
      hero.pitch=-0.02;
      hero.gear[0]=if mode==1{2}else{1};
@@ -485,15 +485,18 @@ impl Graphics{
  let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:(68.+extra).to_radians(),z_far:150.,z_near:0.025,..Default::default()};
  if view==3{
      let ratio=screen_width()/screen_height().max(1.);
-     let arm=4.13*(1.7778/ratio).max(1.);
+     let arm=3.69*(1.7778/ratio).max(1.);
      let offset=-0.265;
-     cam.position=vec3(offset,1.36,arm);
-     cam.target=vec3(offset,0.84,0.);
+     cam.position=me.pos+vec3(offset+0.28*(time*0.16).sin(),1.18,arm);
+     cam.target=me.pos+vec3(offset,0.90,0.);
      cam.fovy=41.0f32.to_radians();
  }else if view!=0{
  let back=if view==1{-1.}else{1.};
  let mut arm=f*back*3.45+Y*0.68+right*0.72;
- if me.course.is_none(){for j in [0,2]{if (eye[j]+arm[j]).abs()>10.05{arm*=((10.05*arm[j].signum()-eye[j])/arm[j]).clamp(0.15,1.)}}}
+ if me.course.is_none(){
+   let limit=ARENA_LIMIT+0.35;
+   for j in [0,2]{if (eye[j]+arm[j]).abs()>limit{arm*=((limit*arm[j].signum()-eye[j])/arm[j]).clamp(0.07,1.)}}
+ }
  cam.position=eye+arm;cam.position.y=cam.position.y.max(0.32);
  cam.target=if view==1{eye-Y*0.52+f*if me.weapon()==2{9.}else{3.}}else{eye-Y*0.38};
  }

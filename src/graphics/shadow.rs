@@ -3,9 +3,9 @@
 //! the receiver height, so towers can shade both the ground and moving actors.
 use super::*;
 
-const SIZE: usize = 1024;
+const SIZE: usize = 2048;
 fn project(p: Vec3) -> Vec2 {
-    ((p.xz() + vec2(1.18, 0.84) * p.y) / 32. + Vec2::splat(0.5)) * SIZE as f32
+    ((p.xz() + vec2(1.18, 0.84) * p.y) / 64. + Vec2::splat(0.5)) * SIZE as f32
 }
 fn raster(depth: &mut [u8], triangle: [Vec3; 3]) {
     let [a, b, c] = triangle.map(project);

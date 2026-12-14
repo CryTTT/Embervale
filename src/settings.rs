@@ -1,4 +1,4 @@
-use crate::game::Launch;
+use crate::game::{Difficulty, Launch};
 use crate::ui::{Ui, CREAM, GOLD, NIGHT};
 use macroquad::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -8,12 +8,15 @@ use std::path::PathBuf;
 pub struct Settings {
     pub percent: f32,
     pub launch: Launch,
+    #[serde(default)]
+    pub difficulty: Difficulty,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             percent: 100.,
             launch: Launch::Low,
+            difficulty: Difficulty::default(),
         }
     }
 }
@@ -98,6 +101,21 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn older_preferences_keep_sensitivity_and_launch() {
+        let before = br#"{"percent":74.0,"launch":"Classic"}"#;
+        let mut s: Settings = serde_json::from_slice(before).unwrap();
+        assert_eq!(
+            (s.percent, s.launch, s.difficulty),
+            (74., Launch::Classic, Difficulty::Pro)
+        );
+        for difficulty in Difficulty::ALL {
+            s.difficulty = difficulty;
+            let bytes = serde_json::to_vec(&s).unwrap();
+            assert_eq!(serde_json::from_slice::<Settings>(&bytes).unwrap(), s);
+        }
+    }
+
     #[test]
     fn slider_clamps_and_scales() {
         for (x, want) in [

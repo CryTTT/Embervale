@@ -14,14 +14,15 @@ uniform vec3 CamPos;
 uniform float HazeOn;
 uniform float Time;
 uniform sampler2D SunDepth;
+uniform float FireRadius;
 float sunlight(vec3 p){
- vec2 st=(p.xz+p.y*vec2(1.18,.84))/32.+.5;
+ vec2 st=(p.xz+p.y*vec2(1.18,.84))/64.+.5;
  if(any(lessThan(st,vec2(0.)))||any(greaterThan(st,vec2(1.))))return 1.;
  float z=(p.y+.105)/12.75;
- vec2 texel=st*1024.-.5;
+ vec2 texel=st*2048.-.5;
  vec2 f=fract(texel);
- vec2 q=(floor(texel)+.5)/1024.;
- vec2 dx=vec2(1./1024.,0.);
+ vec2 q=(floor(texel)+.5)/2048.;
+ vec2 dx=vec2(1./2048.,0.);
  float a=step(texture2D(SunDepth,q).r,z);
  float b=step(texture2D(SunDepth,q+dx).r,z);
  float c=step(texture2D(SunDepth,q+dx.yx).r,z);
@@ -61,8 +62,8 @@ void main(){
        float outer=max(xy.x,xy.y);
        float dirt=texture2D(Oak,fract(p.xz*.048+grain.xy*.007)).r;
        c*=mix(.76,1.12,smoothstep(.18,.53,dirt));
-       c*=1.-.57*smoothstep(8.1,11.3,outer+wet*.46);
-       c*=1.-.66*(1.-smoothstep(.38,.95,length(vec2(min(xy.x,xy.y)-2.98,outer-10.56))));
+       c*=1.-.57*smoothstep(FireRadius-3.4,FireRadius+.7,outer+wet*.46);
+       c*=1.-.66*(1.-smoothstep(.38,.95,length(vec2(min(xy.x,xy.y)-2.98,outer-FireRadius))));
        float ring=abs(length(p.xz)-3.75);
        c*=1.-.37*(1.-smoothstep(.03,.062,ring))*wet;
     }else{
@@ -83,12 +84,12 @@ void main(){
     float facing=mode<2.5?1.:smoothstep(-.08,.54,dot(n,normalize(vec3(-1.18,1.,-.84))));
     c*=mix(vec3(.52,.63,.75),vec3(1.31,1.15,.93),sun*facing);
     vec2 folded=vec2(min(xy.x,xy.y),max(xy.x,xy.y));
-    float d=length(vec3(folded-vec2(2.98,10.56),p.y-1.73));
+    float d=length(vec3(folded-vec2(2.98,FireRadius),p.y-1.73));
     float fire=(.94+.06*sin(Time*9.+p.x*.35))*max(0.,1.-d*.26)/(1.+d*d);
     c+=vec3(1.25,.49,.105)*fire*(.32+c);
  }else if(mode>.01){
     c+=vec3(.72,.8,.91)*pow(1.-max(0.,dot(n,eye)),4.)*mode*.41;
-    if(p.y>1.1 && p.y<2.9 && max(abs(p.x),abs(p.z))>10.2 && color.r>.63 && color.g<.79)
+    if(p.y>1.1 && p.y<2.9 && max(abs(p.x),abs(p.z))>FireRadius-.35 && color.r>.63 && color.g<.79)
        c=vec3(1.,.35+.56*color.g,.055);
  }
  float fog=1.-exp(-max(length(CamPos-p)-5.,0.)*.018*HazeOn);

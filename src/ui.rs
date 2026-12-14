@@ -1,6 +1,6 @@
 use macroquad::prelude::*;
 use crate::graphics::color as c;
-use crate::game::{Hero,MODES};
+use crate::game::{Difficulty,Hero,MODES};
 pub const CREAM:u32=0xfff5d8;
 pub const GOLD:u32=0xffd372;
 pub const NIGHT:u32=0x0b1428;
@@ -46,7 +46,8 @@ impl Ui{
      };
      if let Some(enemy)=rival {
          panel(470.,18.,340.,70.);
-         self.text(&enemy.name,488.,39.,23.,CREAM,false);
+         let enemy_label=if enemy.bot {format!("{}   /   {}",enemy.name,enemy.level.label())}else{enemy.name.clone()};
+         self.text(&enemy_label,488.,39.,21.,CREAM,false);
          self.label(&format!("{} HP",enemy.hp),757.,39.,17.,GOLD);
          self.hearts(491.,55.,enemy.hp,enemy.flash);
          if enemy.waiting {
@@ -159,7 +160,7 @@ impl Ui{
  let gem=pt(-k*0.145,0.145);draw_circle(gem.x,gem.y,z*0.052*self.s,c(if kind==2{0xef3555}else{0x3d8bea}));
  }}
  }
- pub fn menu(&self,name:&str,skin:usize,mode:&mut usize,active:bool)->u8{
+ pub fn menu(&self,name:&str,skin:usize,mode:&mut usize,difficulty:Difficulty,active:bool)->u8{
  let (w,h)=(screen_width(),screen_height());
  // Soft edge gradients keep the live 3D preview visible behind the controls.
  let gradient=|a:Vec2,b:Vec2,delta:Vec2,alpha:f32| {
@@ -208,9 +209,19 @@ impl Ui{
      self.text(["Sword, bow and rod","Bows only","Swords only"][k],134.,y+48.,16.,0xc6dfda,false);
      if hot&&is_mouse_button_pressed(MouseButton::Left){*mode=k}
  }
- if action("Practice vs Bot",56.,459.,304.,55.,true){event=1}
- if action("Explore Lobby",56.,526.,158.,49.,false){event=2}
- if action("Sky Trail",224.,526.,136.,49.,false){event=11}
+ self.text("P R A C T I C E    L E V E L",58.,441.,15.,GOLD,false);
+ for (i,level) in Difficulty::ALL.into_iter().enumerate(){
+     let x=56.+i as f32*77.;
+     let hot=active&&self.over(x,457.,73.,36.);
+     let on=level==difficulty;
+     self.rect(x,457.,73.,36.,if on{0x694c33}else if hot{0x44504a}else{0x192325});
+     self.label(level.label(),x+36.5,475.,16.,if on{GOLD}else{CREAM});
+     if on {self.rect(x,491.,73.,2.,GOLD)}
+     if hot&&is_mouse_button_pressed(MouseButton::Left){event=12+i as u8}
+ }
+ if action("Practice vs Bot",56.,504.,304.,49.,true){event=1}
+ if action("Explore Lobby",56.,564.,158.,45.,false){event=2}
+ if action("Sky Trail",224.,564.,136.,45.,false){event=11}
  if action("Host Server",841.,34.,156.,46.,false){event=3}
  if action("Join Server",1008.,34.,156.,46.,false){event=4}
  if action("F11",1175.,34.,62.,46.,false){event=5}

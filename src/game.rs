@@ -1,4 +1,9 @@
 use macroquad::prelude::*;
+mod bot;
+pub use bot::Difficulty;
+// One source of truth for movement, projectiles, dropped items and the camera.
+pub const ARENA_LIMIT:f32=21.7;
+pub const KEEP_RADIUS:f32=ARENA_LIMIT+2.1;
 use serde::{Serialize,Deserialize};
 pub const MODES:[&str;3]=["Classic Duel","Bow Duel","Sword Duel"];
 const MAX_HEROES:usize=32;
@@ -38,6 +43,8 @@ pub struct Input{pub x:f32,pub z:f32,pub yaw:f32,pub pitch:f32,pub sprint:bool,p
 pub struct Hero{
  pub id:u32,pub name:String,pub skin:usize,pub pos:Vec3,pub vel:Vec3,pub kb:Vec3,pub yaw:f32,pub pitch:f32,pub hp:i32,pub gait:f32,pub attack:f32,pub flash:f32,pub charge:f32,pub blocking:bool,pub running:bool,pub spent:bool,pub low:f32,pub slot:usize,pub gear:[u8;9],pub input:Input,pub drop:Option<(Vec3,usize,u8,f32)>,pub crit:bool,
  pub enemy:u32,pub mode:usize,pub elapsed:f32,pub queue:bool,pub invite:u32,pub invite_t:f32,pub imode:usize,pub result:i8,pub bot:bool,
+ #[serde(default)] pub level:Difficulty,
+ #[serde(skip)] brain:Option<Box<bot::Brain>>,
  #[serde(skip)] jump_pending:bool,
  #[serde(default)] pub rematch:bool,
  #[serde(skip)] last_damage:i32,
@@ -58,7 +65,7 @@ pub struct Hero{
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,jump_pending:false,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.}
+ Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),brain:None,jump_pending:false,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low)}
@@ -100,7 +107,7 @@ impl Hero{
  }
  if let Some(i)=self.course{self.land_on_course(before,i)}else{
  if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.;self.impact_time=0.;self.impact_ground=false;}
- self.pos.x=self.pos.x.clamp(-9.7,9.7);self.pos.z=self.pos.z.clamp(-9.7,9.7);
+ self.pos.x=self.pos.x.clamp(-ARENA_LIMIT,ARENA_LIMIT);self.pos.z=self.pos.z.clamp(-ARENA_LIMIT,ARENA_LIMIT);
  if self.pos.x==before.x {self.vel.x=0.;self.kb.x=0.} if self.pos.z==before.z {self.vel.z=0.;self.kb.z=0.}
  }
  self.gait+=(self.pos-before).xz().length().min(self.vel.xz().length()*dt)*2.9;
@@ -158,7 +165,7 @@ pub struct Bolt{pub pos:Vec3,pub v:Vec3,pub owner:u32,pub target:u32,pub dmg:i32
 #[derive(Serialize,Deserialize,Clone,Default,Debug)]
 pub struct World{#[serde(default)] pub launch:Launch,pub p:Vec<Hero>,pub arrows:Vec<Bolt>,pub chat:Vec<String>,pub time:f32}
 #[derive(Serialize,Deserialize,Clone,Debug)]
-pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize),Rematch,Course,Checkpoint}
+pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize),Practice(usize,Difficulty),Rematch,Course,Checkpoint}
 fn arrow_contact(start:Vec3,end:Vec3,height:f32)->bool {
     let d=end-start;
     let (mut lo,mut hi)=(0.0_f32,1.0_f32);
@@ -180,8 +187,15 @@ impl World{
  fn pair(&mut self,x:u32,y:u32,m:usize){
  if x==y||m>2||![x,y].iter().all(|id|self.get(*id).is_some_and(|p|p.enemy==0)){return}
  for p in &mut self.p{if p.id==x||p.id==y{
- let bot=p.bot;p.reset();p.bot=bot;p.waiting=bot;p.enemy=if p.id==x{y}else{x};p.mode=m;
- p.pos=vec3(0.,0.,if p.id==x{6.3}else{-6.3});p.yaw=if p.id==x{0.}else{std::f32::consts::PI};p.pitch=-0.04;
+ let (bot,level)=(p.bot,p.level);
+ p.reset();p.bot=bot;p.level=level;
+ if bot{
+     let seed=p.id.wrapping_mul(2654435761)^self.time.to_bits();
+     p.brain=Some(Box::new(bot::Brain::new(level,seed)));
+ }
+ p.waiting=bot;p.enemy=if p.id==x{y}else{x};p.mode=m;
+ let start=if m==1{9.6}else{6.3};
+ p.pos=vec3(0.,0.,if p.id==x{start}else{-start});p.yaw=if p.id==x{0.}else{std::f32::consts::PI};p.pitch=-0.04;
  p.input=Input{yaw:p.yaw,pitch:p.pitch,..Default::default()};p.gear[0]=if m==1{2}else{1};if m==0{p.gear[1]=2;p.gear[2]=3}
  }else if p.invite==x||p.invite==y{p.invite=0}}
  }
@@ -204,7 +218,7 @@ impl World{
  }
  let p=&mut self.p[i];c.x=c.x.clamp(-1.,1.);c.z=c.z.clamp(-1.,1.);c.pitch=c.pitch.clamp(-1.44,1.44);c.slot=c.slot.min(8);c.yaw%=6.2831855;
  // TCP may deliver a release and re-press together between ticks.
- if c.z<=0. || c.shift || (c.hold && p.gear[c.slot]!=0) {
+ if c.z<=0. || c.shift || (c.hold && matches!(p.gear[c.slot],1|2)) {
      p.running=false;
      p.spent=false;
  }
@@ -254,14 +268,16 @@ impl World{
  Cmd::Duel(j,m) if id!=j&&m<3=>if let Some(q)=self.p.iter_mut().find(|p|p.id==j&&p.enemy==0&&p.invite==0){q.invite=id;q.invite_t=25.;q.imode=m},
  Cmd::Accept=>{let p=&self.p[i];self.pair(id,p.invite,p.imode)},
  Cmd::Decline=>self.p[i].invite=0,
- Cmd::Bot(m) if m<3&&self.p.len()<MAX_HEROES=>{
+ Cmd::Bot(m)=>self.act(id,Cmd::Practice(m,Difficulty::Rookie)),
+ Cmd::Practice(m,level) if m<3&&self.p.len()<MAX_HEROES=>{
  let mut rival=Hero::new(1000000+id,"Ember Bot".into(),(self.p[i].skin+1)%4);rival.bot=true;
- let y=rival.id;self.p.push(rival);self.pair(id,y,m)
+ rival.level=level;let y=rival.id;self.p.push(rival);self.pair(id,y,m)
  }
  _=>{}
  }}
  pub fn update(&mut self,dt:f32){
  self.time+=dt;
+ self.drive_bots(dt);
  let mut hits=Vec::new();
  // Decide bot input from the same starting positions, then move both players
  // before testing contact or reach. Client join order must not affect trades.
@@ -288,24 +304,10 @@ impl World{
      }
  }
  p.attack=(p.attack-dt).max(0.);p.flash=(p.flash-dt).max(0.);if p.flash<1e-6{p.flash=0.}
- let off=q-p.pos;let dist=off.xz().length();let t=p.elapsed;
- if p.bot{
- // Open Classic with one draw, then close the gap. Leave room to
- // counterattack between short exchanges instead of striking continuously.
- let bow=p.mode==1 || (p.mode==0 && dist>6.4 && t<1.85);
- let cycle=t%3.2;
- let regroup=cycle>=1.55 && dist<4.0;
- let strike=cycle<1.55 && cycle%0.68<dt;
- let target=off.x.atan2(-off.z)+(t*3.7).sin()*0.022;let delta=target-p.yaw;p.yaw+=delta.sin().atan2(delta.cos())*(dt*9.).min(1.);
- p.input=Input{sprint:!bow&&dist>3.4,yaw:p.yaw,pitch:((off.y-0.45)/dist.max(1.)).atan()+if bow{dist*0.0028}else{0.},
- x:(t*2.).sin()*if bow{0.64}else if regroup{0.45}else{0.19},
- z:if bow{if dist<5.{-0.54}else if dist>12.{0.62}else{0.}}else if regroup{if dist<2.5{-0.34}else{0.}}else if dist>2.25{0.82}else{0.},
- attack:!bow&&dist<3.25&&strike,hold:if bow{t%2.6<1.25}else{regroup && cycle<2.05},slot:if bow&&p.mode==0{1}else{0},..Default::default()};
- }
  let c=p.input;p.input.attack=false;p.input.drop=false;p.slot=c.slot;
  let dir=forward(c.yaw);
  if let Some((at,slot,w,when))=p.drop{if self.time>when&&p.pos.distance(at)<1.25{p.gear[slot]=w;p.drop=None}}
- if c.drop&&p.drop.is_none()&&p.weapon()>0{let mut at=p.pos+dir*1.8;at.y=0.;at=at.clamp(Vec3::splat(-9.6),Vec3::splat(9.6));p.drop=Some((at,p.slot,p.weapon(),self.time+0.65));p.gear[p.slot]=0;}
+ if c.drop&&p.drop.is_none()&&p.weapon()>0{let mut at=p.pos+dir*1.8;at.y=0.;at=at.clamp(Vec3::splat(-ARENA_LIMIT+0.1),Vec3::splat(ARENA_LIMIT-0.1));p.drop=Some((at,p.slot,p.weapon(),self.time+0.65));p.gear[p.slot]=0;}
  p.rod_delay=(p.rod_delay-dt).max(0.);
  if p.weapon()!=3 {p.float=None}
  else if p.cast {
@@ -325,7 +327,7 @@ impl World{
      p.float=if delta.xz().length()<0.46 && (0.0..=1.85).contains(&delta.y){
          interrupts.push((enemy,vec3(velocity.x,0.,velocity.z).normalize_or_zero()));
          None
-     }else if pos.y<0. || pos.distance(p.eye())>12. || pos.xz().abs().max_element()>10.{
+     }else if pos.y<0. || pos.distance(p.eye())>12. || pos.xz().abs().max_element()>ARENA_LIMIT+0.3{
          None
      }else{Some((pos,velocity))};
  }
@@ -358,8 +360,8 @@ impl World{
      let push=vec3(axis.x,0.,axis.y)*(0.82-distance)*0.5;
      for (k,delta) in [(i,-push),(j,push)] {
          let pos=&mut self.p[k].pos;
-         pos.x=(pos.x+delta.x).clamp(-9.7,9.7);
-         pos.z=(pos.z+delta.z).clamp(-9.7,9.7);
+         pos.x=(pos.x+delta.x).clamp(-ARENA_LIMIT,ARENA_LIMIT);
+         pos.z=(pos.z+delta.z).clamp(-ARENA_LIMIT,ARENA_LIMIT);
      }
  }
  for (i,click) in swings {
@@ -391,7 +393,7 @@ impl World{
  if arrow_contact(old-starts[j],b.pos-p.pos,1.87-p.low){
  hits.push((p.id,b.v.xz().normalize_or_zero().extend(0.).xzy(),b.dmg,None,false));return false}
  }else{return false}
- b.pos.y>0.&&b.pos.y<40.&&b.pos.x.abs()<11.&&b.pos.z.abs()<11.
+ b.pos.y>0.&&b.pos.y<40.&&b.pos.xz().abs().max_element()<ARENA_LIMIT+0.7
  });
  for (id,direction) in interrupts {
      if let Some(j)=self.at(id){
@@ -473,7 +475,7 @@ mod tests {
     #[test]
     fn stationary_feet_at_wall_and_jump_lands() {
         let mut p = Hero::new(1, "Knight".into(), 0);
-        p.pos = vec3(0., 0., -9.7);
+        p.pos = vec3(0., 0., -ARENA_LIMIT);
         p.input = Input { z: 1., jump: true, ..Default::default() };
         p.walk(STEP);
         assert!(p.pos.y > 0.);
@@ -543,12 +545,12 @@ mod tests {
         w.pair(1, 2, 0);
         for p in &mut w.p[..2] {
             p.elapsed = 70.;
-            p.pos = vec3(9.7, 0., 9.7);
+            p.pos = vec3(ARENA_LIMIT, 0., ARENA_LIMIT);
         }
         for _ in 0..20 { w.update(STEP); }
         let (a,b) = (w.p[0].pos,w.p[1].pos);
         assert!(a.distance(b) > 0.81);
-        assert!(a.max_element() <= 9.7 && b.max_element() <= 9.7);
+        assert!(a.max_element() <= ARENA_LIMIT && b.max_element() <= ARENA_LIMIT);
     }
 
     #[test]
@@ -814,7 +816,7 @@ mod tests {
         w.act(1,Cmd::Controls(Input::default()));
         for _ in 0..6{w.update(STEP)}
         let arrow=&w.arrows[0];
-        assert!((arrow.pos.z-(6.3-0.37-3.)).abs()<0.02);
+        assert!((arrow.pos.z-(9.6-0.37-3.)).abs()<0.02);
         assert!((arrow.v.z+59.4).abs()<0.01);
         assert!(arrow_contact(vec3(-0.25,1.,0.45),vec3(0.25,1.,0.45),1.87));
         assert!(!arrow_contact(vec3(-0.25,1.9,0.45),vec3(0.25,1.9,0.45),1.87));

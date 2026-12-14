@@ -26,7 +26,7 @@ impl Client{
  self.net=None;if let Some(h)=self.host.take(){let _=h.send(());}
  self.actual=World::default();self.visible=World::default();self.panel=Panel::Home;self.prev_enemy=u32::MAX;self.error.clear();self.controls=Input::default();self.until=0.;
  }
- fn solo(&mut self,duel:bool){self.home();self.actual.launch=self.settings.launch;self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Bot(self.mode))}}
+ fn solo(&mut self,duel:bool){self.home();self.actual.launch=self.settings.launch;self.actual.time=get_time() as f32;self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Practice(self.mode,self.settings.difficulty))}}
  fn online(&mut self,host:bool){
  self.home();
  if host{
@@ -47,7 +47,7 @@ impl Client{
  }
  fn challenge(&mut self,id:u32){self.cmd(Cmd::Duel(id,self.mode));self.tell("Challenge sent");self.panel=Panel::None}
  fn queue(&mut self){
- if self.net.is_none(){self.cmd(Cmd::Bot(self.mode))}
+ if self.net.is_none(){self.cmd(Cmd::Practice(self.mode,self.settings.difficulty))}
  else if self.actual.get(self.id).is_some_and(|p|p.queue){self.cmd(Cmd::Cancel)}
  else{self.cmd(Cmd::Queue(self.mode))}
  self.panel=Panel::None;
@@ -227,12 +227,13 @@ fn render(mut state:NonSendMut<Client>){
  if s.actual.get(s.id).is_none(){
  s.gfx.showcase(s.skin,s.mode,now as f32);
  let before=s.panel;
- let event=s.ui.menu(&s.name,s.skin,&mut s.mode,before==Panel::Home);
+ let event=s.ui.menu(&s.name,s.skin,&mut s.mode,s.settings.difficulty,before==Panel::Home);
  if event!=0&&!s.silent{audio::cue(0)}
  match event{
  1=>s.solo(true),2=>s.solo(false),3=>s.online(true),4=>{s.panel=Panel::Connect;s.buf.clear();clear_input_queue()},
  5=>s.fullscreen(),6=>s.skin=(s.skin+3)%4,7=>{s.panel=Panel::Name;s.buf.clear();clear_input_queue()},8=>s.skin=(s.skin+1)%4,
- 9=>s.panel=Panel::Help,10=>s.quit=true,11=>{s.solo(false);s.cmd(Cmd::Course)},_=>{}
+ 9=>s.panel=Panel::Help,10=>s.quit=true,11=>{s.solo(false);s.cmd(Cmd::Course)},
+ 12..=15=>{s.settings.difficulty=Difficulty::ALL[(event-12) as usize];if !s.smoke{s.settings.save()}},_=>{}
  }
  if !s.error.is_empty(){s.ui.frame(464.,90.,454.,50.,NIGHT,GOLD);s.ui.label(&s.error,691.,115.,24.,CREAM)}
  if before==Panel::Home{return}

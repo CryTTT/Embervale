@@ -148,6 +148,7 @@ impl Actors {
                 textures: vec!["SunDepth".into()],
                 uniforms: vec![
                     UniformDesc::new("Eye", UniformType::Float3),
+                    UniformDesc::new("FireRadius", UniformType::Float1),
                     UniformDesc::new("Hit", UniformType::Float1),
                     UniformDesc::new("Metal", UniformType::Float1),
                 ],
@@ -165,6 +166,7 @@ impl Actors {
 
     pub(super) fn sun(&self, map: Texture2D) {
         self.shader.set_texture("SunDepth", map);
+        self.shader.set_uniform("FireRadius", KEEP_RADIUS - 1.24);
     }
 
     fn draw(

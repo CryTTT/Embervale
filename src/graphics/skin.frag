@@ -10,14 +10,15 @@ uniform vec3 Eye;
 uniform float Hit;
 
 uniform sampler2D SunDepth;
+uniform float FireRadius;
 float sunlight(vec3 p){
- vec2 st=(p.xz+p.y*vec2(1.18,.84))/32.+.5;
+ vec2 st=(p.xz+p.y*vec2(1.18,.84))/64.+.5;
  if(any(lessThan(st,vec2(0.)))||any(greaterThan(st,vec2(1.))))return 1.;
  float z=(p.y+.105)/12.75;
- vec2 texel=st*1024.-.5;
+ vec2 texel=st*2048.-.5;
  vec2 f=fract(texel);
- vec2 q=(floor(texel)+.5)/1024.;
- vec2 dx=vec2(1./1024.,0.);
+ vec2 q=(floor(texel)+.5)/2048.;
+ vec2 dx=vec2(1./2048.,0.);
  float a=step(texture2D(SunDepth,q).r,z);
  float b=step(texture2D(SunDepth,q+dx).r,z);
  float c=step(texture2D(SunDepth,q+dx.yx).r,z);
@@ -54,7 +55,7 @@ void main(){
  float env=smoothstep(-.35,.7,reflect(-v,n).y);
  lit+=(.035+F0)*env*(.3+metal*.64)+edge*vec3(.12,.19,.27);
  vec2 a=abs(P.xz);
- vec2 d=vec2(min(a.x,a.y),max(a.x,a.y))-vec2(2.98,10.56);
+ vec2 d=vec2(min(a.x,a.y),max(a.x,a.y))-vec2(2.98,FireRadius);
  lit+=vec3(1.5,.49,.09)*base/(1.+dot(d,d));
  lit+=Hit*(.32+edge)*vec3(1.,.45,.21);
  lit=sqrt(lit/(lit+.85));
