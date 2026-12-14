@@ -76,7 +76,7 @@ pub struct Hero{
  #[serde(default)] pub impact_ground:bool,
  #[serde(default)] pub combo:u16,
  #[serde(default)] pub combo_time:f32,
- #[serde(default,skip_serializing_if="Option::is_none")] pub contact:Option<Contact>,
+ #[serde(default)] pub contact:Option<Contact>,
  #[serde(default)] pub score:Score
 }
 impl Hero{
@@ -300,7 +300,7 @@ impl World{
      }
  }
  let p=&mut self.p[i];c.x=c.x.clamp(-1.,1.);c.z=c.z.clamp(-1.,1.);c.pitch=c.pitch.clamp(-PITCH_LIMIT,PITCH_LIMIT);c.slot=c.slot.min(8);c.yaw%=6.2831855;
- // TCP may deliver a release and re-press together between ticks.
+ // A transport may deliver a release and re-press together between ticks.
  if c.z<=0. || c.shift || (c.hold && matches!(p.gear[c.slot],1|2)) {
      p.running=false;
      p.spent=false;

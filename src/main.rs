@@ -7,12 +7,11 @@ use game::*;
 use ui::{Ui,CREAM,GOLD,NIGHT,BLUE};
 use graphics::{Graphics,color};
 use KeyCode as K;
-use std::sync::mpsc::Sender;
 const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key8,K::Key9];
 #[derive(PartialEq,Clone,Copy)]
 enum Panel{Home,None,Help,Name,Connect,Wait,Pause,Chat,Inventory,Players}
 struct Client{
- ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<Sender<()>>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
+ ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<net::Host>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
  controls:Input,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,audio_events:Vec<audio::Cue>,just_chat:bool,server_ip:String
 }
 impl Client{
@@ -21,9 +20,9 @@ impl Client{
  Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,audio_events:Vec::with_capacity(8),just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
- fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{let _=link.tx.send(cmd);}else{self.actual.act(self.id,cmd)}}
+ fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{link.send(cmd);}else{self.actual.act(self.id,cmd)}}
  fn home(&mut self){
- self.net=None;if let Some(h)=self.host.take(){let _=h.send(());}
+ self.net=None;self.host=None;
  self.actual=World::default();self.visible=World::default();self.panel=Panel::Home;self.prev_enemy=u32::MAX;self.error.clear();self.controls=Input::default();self.until=0.;
  }
  fn solo(&mut self,duel:bool){self.home();self.actual.launch=self.settings.launch;self.actual.time=if self.smoke{0.076}else{get_time() as f32};self.id=1;self.panel=Panel::None;self.cmd(Cmd::Join(self.name.clone(),self.skin));if duel{self.cmd(Cmd::Practice(self.mode,self.settings.difficulty))}}
@@ -66,7 +65,7 @@ fn input(mut state:NonSendMut<Client>){
  if is_key_pressed(K::F11){s.fullscreen()}
  if let Some(l)=&s.net{
  let mut err=None;
- while let Ok(msg)=l.rx.try_recv(){match msg{Ok((id,w))=>{s.actual=w;s.id=id;if s.panel==Panel::Wait{s.panel=Panel::None}},Err(e)=>err=Some(e)}}
+ if let Some(msg)=l.poll(){match msg{Ok((id,w))=>{s.actual=w;s.id=id;if s.panel==Panel::Wait{s.panel=Panel::None}},Err(e)=>err=Some(e)}}
  if let Some(e)=err{s.home();s.error=e;return}
  }
  if s.panel==Panel::Wait&&is_key_pressed(K::Escape){s.home();return}
@@ -403,6 +402,8 @@ fn main(){
      return
  }
  if args.iter().any(|v|v=="--network-test"){net::check();return}
+ if args.iter().any(|v|v=="--internet-test"){net::check_internet(true);return}
+ if args.iter().any(|v|v=="--online-test"){net::check_internet(false);return}
  if args.iter().any(|v|v=="--server"){let (_,keep)=net::host(net::PORT,if args.iter().any(|v|v=="--classic-kb"){Launch::Classic}else{Launch::Low}).expect("Port unavailable");let _keep=keep;loop{std::thread::park()}}
  let capture=args.iter().any(|v|v=="--capture-demo");
  let playtest=capture||args.iter().any(|v|v=="--benchmark");

@@ -1,143 +1,270 @@
+//! Online invites use authenticated, encrypted QUIC. An explicit LAN/direct
+//! mode remains available on TCP. Neither transport can supply a player pose.
 use crate::game::*;
-use std::{net::{TcpListener,TcpStream,ToSocketAddrs},io::{Read,Write,BufReader,BufRead},thread,sync::mpsc::{self,Sender,Receiver},time::{Instant,Duration}};
-pub const PORT:u16=39815;
-pub struct Link{pub tx:Sender<Cmd>,pub rx:Receiver<Result<(u32,World),String>>}
-pub fn connect(addr:String,name:String,skin:usize)->Link{
- let (tx,commands)=mpsc::channel::<Cmd>();let (frames,rx)=mpsc::channel();
- thread::spawn(move||{
- let open=||->std::io::Result<TcpStream>{
- let host=if addr.contains(':'){addr}else{format!("{addr}:{PORT}")};
- let peer=host.to_socket_addrs()?.next().ok_or(std::io::ErrorKind::InvalidInput)?;
- let mut sock=TcpStream::connect_timeout(&peer,Duration::from_secs(4))?;
- sock.set_nodelay(true)?;sock.set_read_timeout(Some(Duration::from_secs(8)))?;
- writeln!(sock,"{}",serde_json::to_string(&Cmd::Join(name,skin))?)?;Ok(sock)};
- let Ok(sock)=open() else{let _=frames.send(Err("Could not reach that server".into()));return};
- let Ok(mut out)=sock.try_clone() else{return};
- thread::spawn(move||{for cmd in commands{if writeln!(out,"{}",serde_json::to_string(&cmd).unwrap()).is_err(){break}}let _=out.shutdown(std::net::Shutdown::Both);});
- let mut reader=BufReader::new(sock);
- loop{
- let mut line=String::new();
- if reader.by_ref().take(200000).read_line(&mut line).unwrap_or(0)==0{break}
- let Ok(state)=serde_json::from_str::<(u32,World)>(&line)else{break};
- if frames.send(Ok(state)).is_err(){return}
- }
- let _=frames.send(Err("Disconnected from the server".into()));
- });
- Link{tx,rx}
+use std::{
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    runtime::{Builder, Runtime},
+    sync::{mpsc, oneshot},
+    time::timeout,
+};
+
+mod check;
+mod invite;
+mod server;
+mod wire;
+pub use check::{check, check_internet};
+pub use server::{host, Host};
+
+pub const PORT: u16 = 39815;
+const MAX_PLAYERS: usize = 16;
+const DISCONNECTED: &str = "Disconnected. The host may have closed the room.";
+const INCOMPATIBLE: &str = "Different versions. Get the same GitHub release.";
+const UNREACHABLE: &str = "Can't reach that server. Check its address.";
+const BAD_KEY: &str = "Invite rejected. Ask the host to copy it again.";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Host,
+    Lan,
+    Direct(u32),
+    Relay(u32),
+    Connecting,
 }
-struct Client{id:u32,s:TcpStream,buf:Vec<u8>,out:Vec<u8>,seen:Instant,msg:Instant,bad:bool}
-pub fn host(port:u16,launch:Launch)->std::io::Result<(u16,Sender<()>)>{
- let l=TcpListener::bind(("0.0.0.0",port))?;l.set_nonblocking(true)?;let addr=l.local_addr()?.port();
- let (stop,rx)=mpsc::channel();
- thread::spawn(move||{
- let mut w=World{launch,..Default::default()};let mut clients:Vec<Client>=Vec::new();let mut id=0;
- let mut frame=Instant::now();let mut prev=frame;let mut acc=0.;
- while rx.try_recv().is_err(){
- let now=Instant::now();
- if let Ok((s,_))=l.accept(){if clients.len()<16{
- id+=1;let _=s.set_nodelay(true);let _=s.set_nonblocking(true);
- clients.push(Client{id,s,buf:vec![],out:vec![],seen:now,msg:now-Duration::from_secs(1),bad:false});
- }}
- for peer in &mut clients{
- let mut data=[0u8;4096];
- match peer.s.read(&mut data){
- Ok(0)=>peer.bad=true,
- Ok(n)=>{peer.buf.extend_from_slice(&data[..n]);
- while let Some(end)=peer.buf.iter().position(|v|*v==10){
- let raw:Vec<_>=peer.buf.drain(..=end).collect();
- if let Ok(cmd)=serde_json::from_slice::<Cmd>(&raw){
- if matches!(cmd,Cmd::Talk(_)){if peer.msg.elapsed().as_millis()<450{continue}peer.msg=now}
- peer.seen=now;w.act(peer.id,cmd)
- }}
- if peer.buf.len()>8192{peer.bad=true}
- }
- Err(e)=>if e.kind()!=std::io::ErrorKind::WouldBlock{peer.bad=true}
- }
- if peer.seen.elapsed().as_secs()>9{peer.bad=true}
- }
- clients.retain(|c|{if c.bad{w.remove(c.id)}!c.bad});
- acc+=(now-prev).as_secs_f32().min(0.1);prev=now;
- while acc>=STEP{w.update(STEP);acc-=STEP}
- if frame.elapsed()>=Duration::from_millis(24){
- frame=now;
- for c in &mut clients{
- if c.out.is_empty()&&w.get(c.id).is_some(){
- c.out=serde_json::to_vec(&(c.id,&w)).unwrap();c.out.push(10)}
- if !c.out.is_empty(){match c.s.write(&c.out){
- Ok(n)=>{c.out.drain(..n);}
- Err(e)=>if e.kind()!=std::io::ErrorKind::WouldBlock{c.bad=true}
- }}
- }
- }
- thread::sleep(Duration::from_millis(2));
- }
- });
- Ok((addr,stop))
-}
-pub fn check(){
- let low=thread::spawn(||check_profile(Launch::Low));
- let classic=check_profile(Launch::Classic);
- let low=low.join().unwrap();
- std::fs::write("network-test.txt",format!("Two-client tests passed for both hosts. Peak heights: Low {low:.3}, Classic {classic:.3}. Queued parkour, chat, challenge, accept, movement, hits, matching contact points, scores and rematch passed.")).unwrap();
-}
-fn check_profile(launch:Launch)->f32{
- let (port,stop)=host(0,launch).unwrap();let a=connect(format!("127.0.0.1:{port}"),"Rowan".into(),0);let b=connect(format!("127.0.0.1:{port}"),"Fox".into(),3);
- let recv=|l:&Link|l.rx.recv_timeout(Duration::from_secs(2)).unwrap().unwrap();
- let (x,wa)=recv(&a);let (y,wb)=recv(&b);
- assert_eq!((wa.launch,wb.launch),(launch,launch));
- a.tx.send(Cmd::Queue(0)).unwrap();
- a.tx.send(Cmd::Course).unwrap();
- let mut on_trail=false;
- for _ in 0..40 {
-     let (_,w)=recv(&b);
-     if w.get(x).is_some_and(|p|p.course==Some(0)&&p.queue){on_trail=true;break}
- }
- assert!(on_trail,"second player should see queued runner");
- a.tx.send(Cmd::Talk("Hello".into())).unwrap();a.tx.send(Cmd::Duel(y,2)).unwrap();
- let mut ok=false;
- for _ in 0..20{let (_,w)=recv(&b);if w.get(y).unwrap().invite==x&&!w.chat.is_empty(){ok=true;break}}
- assert!(ok);b.tx.send(Cmd::Accept).unwrap();
- let mut won=false;let mut peak=0.0_f32;
- let mut final_score=Score::default();
- let mut contact_a=None;let mut contact_b=None;
- for n in 0..1200{
- let (_,w)=recv(&a);let me=w.get(x).unwrap();
- if me.enemy!=0{assert!(me.course.is_none());let q=w.get(y).unwrap();peak=peak.max(q.pos.y);
- if contact_a.is_none(){contact_a=q.contact.map(|v|v.point)}
- let d=q.pos-me.pos;if n%30==0{println!("{n} {} {:?} {:?} {}", me.elapsed,me.pos,q.pos,q.hp)} a.tx.send(Cmd::Controls(Input{z:if d.length()>2.4{1.}else{0.},yaw:d.x.atan2(-d.z),attack:true,sprint:true,..Default::default()})).unwrap()}
- b.tx.send(Cmd::Controls(Input::default())).unwrap();
- if me.result==1{won=true;final_score=me.score;break}
- }
- assert!(won);
- let mut lost=false;
- for _ in 0..1250 {
-    let (_,w)=recv(&b);
-    if contact_b.is_none(){contact_b=w.get(y).unwrap().contact.map(|v|v.point)}
-    if w.get(y).unwrap().result == -1 {
-        assert_eq!(w.get(x).unwrap().score,final_score);
-        assert!(final_score.dealt>=100&&final_score.landed>=12);
-        lost=true;break;
+impl Route {
+    pub fn label(self) -> String {
+        match self {
+            Self::Host => "Host".into(),
+            Self::Lan => "LAN".into(),
+            Self::Direct(ms) => format!("Direct · {ms} ms"),
+            Self::Relay(ms) => format!("Relay · {ms} ms"),
+            Self::Connecting => "Connecting".into(),
+        }
     }
- }
- assert!(lost,"Both clients must agree on the winner");
- assert!(contact_a.is_some());
- assert_eq!(contact_a,contact_b,"Both clients must agree on the contact point");
- a.tx.send(Cmd::Rematch).unwrap();
- let wait_for=|link:&Link,ready:fn(&Hero,&Hero)->bool|{
-     for _ in 0..80 {
-         let (_,w)=recv(link);
-         if ready(w.get(x).unwrap(),w.get(y).unwrap()){return}
-     }
-     panic!("rematch state did not arrive");
- };
- wait_for(&b,|a,b|a.rematch && b.result == -1);
- b.tx.send(Cmd::Rematch).unwrap();
- for link in [&a,&b] {
-     wait_for(link,|a,b|a.elapsed<2. && b.elapsed<2. && a.hp==100 && b.hp==100
-         && a.result==0 && b.result==0 && a.mode==2 && b.mode==2
-         && a.score==Score::default() && b.score==Score::default());
- }
- let _=stop.send(());
- assert!(if launch==Launch::Low{peak>0.23 && peak<0.29}else{peak>1.0});
- peak
+}
+type Update = Result<(u32, World), String>;
+#[derive(Clone)]
+struct Shared {
+    last: Arc<Mutex<Option<Update>>>,
+    route: Arc<Mutex<Route>>,
+}
+impl Shared {
+    fn fail(&self, why: &str) {
+        *self.last.lock().unwrap() = Some(Err(why.to_owned()));
+    }
+}
+pub struct Link {
+    tx: mpsc::Sender<Cmd>,
+    latest: Shared,
+    _stop: oneshot::Sender<()>,
+}
+impl Link {
+    pub fn send(&self, cmd: Cmd) {
+        let _ = self.tx.try_send(cmd);
+    }
+    pub fn poll(&self) -> Option<Update> {
+        self.latest.last.lock().unwrap().take()
+    }
+    pub fn route(&self) -> Route {
+        *self.latest.route.lock().unwrap()
+    }
+}
+
+struct Client {
+    commands: mpsc::Receiver<Cmd>,
+    latest: Shared,
+    end: oneshot::Receiver<()>,
+}
+
+fn new_link(route: Route) -> (Link, Client) {
+    let (tx, commands) = mpsc::channel(128);
+    let (stop, end) = oneshot::channel();
+    let latest = Shared {
+        last: Arc::default(),
+        route: Arc::new(Mutex::new(route)),
+    };
+    (
+        Link {
+            tx,
+            latest: latest.clone(),
+            _stop: stop,
+        },
+        Client {
+            commands,
+            latest,
+            end,
+        },
+    )
+}
+
+fn runtime() -> &'static Runtime {
+    static NETWORK: OnceLock<Runtime> = OnceLock::new();
+    NETWORK.get_or_init(|| {
+        Builder::new_multi_thread()
+            .enable_all()
+            .worker_threads(2)
+            .thread_name("embervale-net")
+            .build()
+            .expect("Start Embervale network")
+    })
+}
+
+pub fn online(launch: Launch, name: String, skin: usize) -> (Host, Link) {
+    server::online(launch, name, skin, false)
+}
+
+pub fn join_invite(code: &str, name: String, skin: usize) -> Result<Link, &'static str> {
+    join(code, name, skin, false)
+}
+fn join(code: &str, name: String, skin: usize, relay_only: bool) -> Result<Link, &'static str> {
+    let (addr, key) = invite::decode(code)?;
+    let (link, mut client) = new_link(Route::Connecting);
+    runtime().spawn(async move {
+        let open = async {
+            let ep = invite::endpoint(false, relay_only).await?;
+            let remote = async {
+                let conn = ep
+                    .connect(addr, invite::ALPN)
+                    .await
+                    .map_err(|_| invite::EXPIRED)?;
+                let (tx, rx) = conn.open_bi().await.map_err(|_| invite::EXPIRED)?;
+                Ok::<_, &'static str>((conn, tx, rx))
+            };
+            let (conn, tx, rx) = timeout(Duration::from_secs(16), remote)
+                .await
+                .map_err(|_| invite::EXPIRED)??;
+            Ok::<_, &'static str>((ep, conn, tx, rx))
+        };
+        let opened = tokio::select! {_= &mut client.end=>return,r=open=>r};
+        match opened {
+            Ok((ep, conn, tx, rx)) => {
+                client.run(rx, tx, name, skin, key, Some(&conn)).await;
+                conn.close(0u32.into(), b"left");
+                ep.close().await;
+            }
+            Err(why) => client.latest.fail(why),
+        }
+    });
+    Ok(link)
+}
+
+fn address(s: &str) -> Option<String> {
+    let s = s.trim();
+    if s.is_empty()
+        || s.len() > 255
+        || s.starts_with(invite::PREFIX)
+        || s.contains('/')
+        || s.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    if let Ok(ip) = s.parse::<std::net::IpAddr>() {
+        return Some(std::net::SocketAddr::new(ip, PORT).to_string());
+    }
+    if s.starts_with('[') && s.ends_with(']') {
+        return Some(format!("{s}:{PORT}"));
+    }
+    if let Some((host, port)) = s.rsplit_once(':') {
+        if host.is_empty() || port.parse::<u16>().unwrap_or(0) == 0 {
+            return None;
+        }
+        return Some(s.to_owned());
+    }
+    Some(format!("{s}:{PORT}"))
+}
+
+pub fn connect(addr: String, name: String, skin: usize) -> Link {
+    let (link, mut client) = new_link(Route::Lan);
+    runtime().spawn(async move {
+        let Some(addr) = address(&addr) else {
+            client.latest.fail("Enter an IP address or host name.");
+            return;
+        };
+        let open = timeout(Duration::from_secs(6), tokio::net::TcpStream::connect(addr));
+        let socket = tokio::select! {_= &mut client.end=>return,s=open=>s};
+        let Ok(Ok(socket)) = socket else {
+            client.latest.fail(UNREACHABLE);
+            return;
+        };
+        let _ = socket.set_nodelay(true);
+        let (rx, tx) = socket.into_split();
+        client.run(rx, tx, name, skin, [0; 16], None).await;
+    });
+    link
+}
+
+impl Client {
+    async fn run<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
+        &mut self,
+        mut rd: R,
+        mut wr: W,
+        name: String,
+        skin: usize,
+        key: invite::Key,
+        connection: Option<&iroh::endpoint::Connection>,
+    ) {
+        let handshake = async {
+            wr.write_all(wire::VERSION).await?;
+            wr.write_all(&key).await?;
+            wire::write_cmd(&mut wr, &Cmd::Join(name, skin)).await?;
+            rd.read_u32().await
+        };
+        let status = tokio::select! {
+            _=&mut self.end=>return,
+            result=timeout(Duration::from_secs(10),handshake)=>result,
+        };
+        let id = match status {
+            Ok(Ok(wire::DENIED)) => return self.latest.fail(BAD_KEY),
+            Ok(Ok(wire::FULL)) => return self.latest.fail("This room is full. Try again later."),
+            Ok(Ok(wire::WRONG)) => return self.latest.fail(INCOMPATIBLE),
+            Ok(Ok(id)) => id,
+            _ => return self.latest.fail(DISCONNECTED),
+        };
+        let out = async {
+            while let Some(cmd) = self.commands.recv().await {
+                if wire::write_cmd(&mut wr, &cmd).await.is_err() {
+                    break;
+                }
+            }
+        };
+        let input = async {
+            let mut scratch = Vec::with_capacity(2048);
+            loop {
+                let received = timeout(
+                    Duration::from_secs(12),
+                    wire::read_world(&mut rd, id, &mut scratch),
+                )
+                .await;
+                let Ok(Ok(world)) = received else { break };
+                if let Some(conn) = connection {
+                    if let Some(path) = conn.paths().iter().find(|p| p.is_selected()) {
+                        let ms = path.rtt().as_millis().min(9999) as u32;
+                        *self.latest.route.lock().unwrap() = if path.is_relay() {
+                            Route::Relay(ms)
+                        } else {
+                            Route::Direct(ms)
+                        };
+                    }
+                }
+                *self.latest.last.lock().unwrap() = Some(Ok((id, world)));
+            }
+        };
+        tokio::select! {_=&mut self.end=>return,_=out=>{},_=input=>{}}
+        self.latest.fail(DISCONNECTED);
+    }
+}
+
+#[test]
+fn addresses_remain_explicitly_separate_from_invites() {
+    assert_eq!(address("localhost").unwrap(), "localhost:39815");
+    assert_eq!(
+        address("demo.example.org:443").unwrap(),
+        "demo.example.org:443"
+    );
+    assert_eq!(address("::1").unwrap(), "[::1]:39815");
+    assert!(address("EV1-broken").is_none());
+    assert!(address("https://example.invalid").is_none());
 }
