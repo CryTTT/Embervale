@@ -145,3 +145,15 @@ cargo build --release --locked
 ```
 
 Keep FBXs and the generated motion.json local. The game uses limb directions, discards root travel, anchors planted feet and blends the first cut into the sword arm. First-person hands, blocking and bow draw retain their custom poses. Use F5 or V to inspect the full body.
+
+## Troubleshooting
+
+**The relay cannot be reached.** Check that Embervale is allowed to connect to the internet on your active network. Some school, workplace, guest and restricted networks block peer connection services. Try another trusted network if you can. Copy a fresh invite after the host has a room open.
+
+**The invite is invalid or the versions differ.** Both players should extract the same current Windows release ZIP and run the included Embervale.exe. Ask the host to copy and resend the code from the active room screen. Closing the host game ends the invite.
+
+**Ctrl+V does not paste.** Click Paste invite. You can also type or paste the full invite into the field, then select Connect.
+
+**The audio device is unavailable.** Embervale can still run silently. Press B to toggle game sound.
+
+For connection problems that continue on more than one trusted network, attach the game version and the displayed connection error to a GitHub issue. Do not include a private invite, chat log or home IP address.
