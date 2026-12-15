@@ -25,13 +25,14 @@ float silhouette(vec3 p) {
     return (a+b)*.25;
 }
 uniform float FireRadius;
+// @craft
 void main(){
  vec3 p=v_world;
  vec3 eye=normalize(CamPos-p);
  float mode=v_normal.w;
  vec3 c=color.rgb;
  vec3 n=normalize(v_normal.xyz+vec3(0.,.00001,0.));
- if(mode>10.5){
+ if(mode>10.5 && mode<11.5){
     float centre=1.-abs(uv.x);
     float flare=smoothstep(.01,.7,centre)*smoothstep(0.,.72,uv.y);
     float tip=1.-smoothstep(.76,1.,uv.y);
@@ -40,7 +41,7 @@ void main(){
     gl_FragColor=vec4(mix(c,vec3(1.,.99,.88),flare),min(1.,fade*1.8));
     return;
  }
- if(mode>7.5){
+ if(mode>7.5 && mode<10.5){
     // Warm environment highlights and brushed, imperfect steel. The
     // reflection changes continuously with the camera and the swing.
     n=faceforward(n,-eye,n);
@@ -71,7 +72,7 @@ void main(){
     }
     gl_FragColor=vec4(c,1.);return;
  }
- if(mode>6.5){
+ if(mode>6.5 && mode<7.5){
     float h=uv.y;
     float noise=texture2D(Stone,fract(vec2(uv.x*.3+p.x,h*.58-Time*.83))).g;
     float flow=uv.x+.22*h*sin(13.*h-Time*8.+p.z);
@@ -79,7 +80,7 @@ void main(){
     if(heat<.17)discard;
     gl_FragColor=vec4(1.,.26+.74*smoothstep(.14,.89,heat),.64*smoothstep(.55,.98,heat),smoothstep(.17,.34,heat));return;
  }
- if(mode>5.5){
+ if(mode>5.5 && mode<6.5){
     float weave=texture2D(Oak,uv*1.72).g;
     c*=(.66+weave)*(.91+.17*sin(uv.x*27.+uv.y*1.1));
     vec2 f=vec2(abs(uv.x),uv.y);
@@ -92,7 +93,9 @@ void main(){
     c*=.72+.39*sunlight(p);
  }else if(mode>1.5){
     vec2 xy=abs(p.xz);
-    if(mode<2.5){
+    if(mode>11.5){
+       c*=crafted(p,n,eye,uv,mode);
+    }else if(mode<2.5){
        // Wide stone courses, ground-in dirt and small puddles use different
        // world scales. Continuous UVs keep derivatives valid at tile edges.
        mat2 skew=mat2(.9659,.2588,-.2588,.9659);

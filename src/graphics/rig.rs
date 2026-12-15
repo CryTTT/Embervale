@@ -178,7 +178,10 @@ impl Actors {
             }
         })
         .collect();
-        let view_arms=models.iter().map(|model|viewarm::ViewArm::bind(model,&clips)).collect();
+        let view_arms = models
+            .iter()
+            .map(|model| viewarm::ViewArm::bind(model, &clips))
+            .collect();
         let shader = load_material(
             ShaderSource::Glsl {
                 vertex: r#"#version 120
@@ -222,7 +225,7 @@ impl Actors {
         }
     }
 
-    pub(super) fn sun(&self, map: Texture2D, spec:Vec3) {
+    pub(super) fn sun(&self, map: Texture2D, spec: Vec3) {
         self.shader.set_texture("SunDepth", map);
         self.shader.set_uniform("SunMap", spec);
         self.shader.set_uniform("FireRadius", KEEP_RADIUS - 1.24);
@@ -487,17 +490,25 @@ impl Actor {
             // Keep the finger chain closed throughout a cut. Mixing the open
             // fingers of a locomotion clip into the grip used to free the
             // thumb, particularly on the unarmoured archer.
-            if item==1 && name.starts_with("RightHand") && name!="RightHand" {
-                if let Some(suffix)=name.strip_prefix("RightHandThumb"){
-                    let rest=vec3(0.77,-0.45,-0.45).normalize();
-                    let bind=|d:Vec3|Quat::from_rotation_arc(rest,d.normalize());
-                    let a=bind(vec3(0.40,-0.91,-0.09));
-                    let b=bind(vec3(0.81,-0.47,0.36));
-                    let c=bind(vec3(0.72,0.05,0.69));
-                    q=match suffix{"1"=>a,"2"=>a.inverse()*b,"3"=>b.inverse()*c,_=>I};
-                }else {
-                    q=Quat::from_rotation_z(match name.as_bytes().last(){
-                        Some(b'1')=>-1.27,Some(b'2')=>-1.45,Some(b'3')=>-0.79,_=>0.
+            if item == 1 && name.starts_with("RightHand") && name != "RightHand" {
+                if let Some(suffix) = name.strip_prefix("RightHandThumb") {
+                    let rest = vec3(0.77, -0.45, -0.45).normalize();
+                    let bind = |d: Vec3| Quat::from_rotation_arc(rest, d.normalize());
+                    let a = bind(vec3(0.40, -0.91, -0.09));
+                    let b = bind(vec3(0.81, -0.47, 0.36));
+                    let c = bind(vec3(0.72, 0.05, 0.69));
+                    q = match suffix {
+                        "1" => a,
+                        "2" => a.inverse() * b,
+                        "3" => b.inverse() * c,
+                        _ => I,
+                    };
+                } else {
+                    q = Quat::from_rotation_z(match name.as_bytes().last() {
+                        Some(b'1') => -1.27,
+                        Some(b'2') => -1.45,
+                        Some(b'3') => -0.79,
+                        _ => 0.,
                     });
                 }
             }
@@ -597,9 +608,21 @@ impl Graphics {
         );
         let recoil = vec3(hit.lean.x * 0.052, -hit.brace * 0.046, hit.lean.y * 0.048);
         let (offset, local) = if let Some(push) = build_stroke {
+            // The wood, rope or stone block is fitted to the palm just as
+            // the sword is. Carry the gait through its frame so the hand and
+            // held block move together while walking and sprinting.
+            let pace =
+                (anim.smooth_vel.length() / 4.8).clamp(0., 1.) * (1. - anim.air_blend * 0.45);
+            let stride = anim.stride_phase.sin() * pace;
             (
-                vec3(0.36 - push * 0.084, -0.298 - push * 0.045, -0.62 - push * 0.14),
-                Quat::from_rotation_y(0.48) * Quat::from_rotation_x(0.08 - push * 0.32),
+                vec3(
+                    0.36 - push * 0.084 + 0.046 * stride,
+                    -0.298 - push * 0.045 + 0.038 * anim.stride_phase.cos() * pace,
+                    -0.62 - push * 0.14 + 0.035 * stride,
+                ),
+                Quat::from_rotation_z(0.085 * stride)
+                    * Quat::from_rotation_y(0.48 + 0.065 * stride)
+                    * Quat::from_rotation_x(0.08 - push * 0.32),
             )
         } else if item == 2 {
             let offset = vec3(
@@ -624,14 +647,15 @@ impl Graphics {
             )
         } else {
             let pose = act.view();
-            (pose.hand,pose.rotation())
+            (pose.hand, pose.rotation())
         };
         let offset = offset + bob + lag + recoil;
         let anchor = eye + turn * offset;
         let arm_anchor = eye + turn * vec3(offset.x * fit, offset.y, offset.z);
         let rot = turn * Quat::from_rotation_z(0.13 * hit.twist) * local;
-        if item==1 {
-            self.actors.draw_view_arm(p,eye,turn,offset,turn.inverse()*rot,fit);
+        if item == 1 {
+            self.actors
+                .draw_view_arm(p, eye, turn, offset, turn.inverse() * rot, fit);
         } else {
             self.actors.draw(p, eye, Some((arm_anchor, turn)));
         }

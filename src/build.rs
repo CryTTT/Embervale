@@ -8,7 +8,7 @@ use macroquad::prelude::*;
 
 pub const MEADOW: f32 = 1.;
 const ISLAND_TOP: f32 = 5.;
-const STOCK: [u8; 3] = [22, 30, 12];
+const STOCK: [u32; 3] = [u32::MAX; 3];
 const MATERIALS: [&str; 3] = ["Stone", "Oak", "Rope"];
 const BUILD_REACH: f32 = 5.;
 const REPEAT: f32 = 0.2;
@@ -70,7 +70,7 @@ pub struct Sandbox {
     storage: save::Storage,
     history: save::History,
     pub confirm_clear: bool,
-    stock: [u8; 3],
+    stock: [u32; 3],
     pub selected: u8,
     notice: String,
     notice_until: f32,
@@ -133,7 +133,7 @@ impl Sandbox {
         };
         self.cancel_action();
     }
-    fn counts(&self) -> [u8; 3] {
+    fn counts(&self) -> [u32; 3] {
         self.stock
     }
 
@@ -231,8 +231,8 @@ impl Sandbox {
         {
             return Err("Space occupied");
         }
-        if self.stock.get(block.kind as usize).copied().unwrap_or(0) == 0 {
-            return Err("Out of stock. Choose another material");
+        if block.kind as usize >= MATERIALS.len() {
+            return Err("Choose a material");
         }
         Ok(())
     }
@@ -262,7 +262,6 @@ impl Sandbox {
                     }
                 };
                 self.remember();
-                self.stock[b.kind as usize] -= 1;
                 self.blocks.push(b);
                 b.kind
             }
@@ -273,7 +272,6 @@ impl Sandbox {
                 };
                 self.remember();
                 let b = self.blocks.remove(i);
-                self.stock[b.kind as usize] += 1;
                 b.kind
             }
         };
@@ -333,7 +331,7 @@ impl Sandbox {
             }
         }
         assert!(islands()[1].supports(hero.pos));
-        assert_eq!(self.stock, [20, 26, 11]);
+        assert_eq!(self.stock, STOCK);
         hero.input = Input {
             yaw: -std::f32::consts::FRAC_PI_2,
             pitch: -0.38,
@@ -397,67 +395,13 @@ impl Sandbox {
         }
     }
     fn piece(g: &mut crate::graphics::Graphics, at: Vec3, r: Quat, size: f32, kind: u8) {
-        let (material, shade) = [(3., 1.06), (4., 0.96), (4., 0.72)][kind as usize];
-        g.masonry(at, Vec3::splat(size), r, material, shade);
-        if kind == 2 {
-            // A small rope-bound timber crate, distinct from the plain oak.
-            for axis in [Vec3::X, Vec3::Z] {
-                for d in [-0.29, 0.29] {
-                    let side = axis * d;
-                    for j in [-0.5, 0.5] {
-                        let u = axis.cross(Vec3::Y);
-                        let corner = |p: Vec3| at + r * ((side + p) * size);
-                        g.rod(
-                            corner(u * j - Vec3::Y * 0.5),
-                            corner(u * j + Vec3::Y * 0.5),
-                            size * 0.029,
-                            0xc5a373,
-                        );
-                        g.rod(
-                            corner(Vec3::Y * j - u * 0.5),
-                            corner(Vec3::Y * j + u * 0.5),
-                            size * 0.029,
-                            0xc5a373,
-                        );
-                    }
-                }
-            }
-        }
+        // The construction shader draws the same joinery at hand scale and
+        // world scale. Bindings lie flush with the physical cubic bounds.
+        g.masonry(at, Vec3::splat(size), r, 12. + kind as f32, 1.08);
     }
     pub fn render(&self, g: &mut crate::graphics::Graphics, hero: &Hero, _time: f32) {
         for d in islands() {
-            let centre = d.center();
-            // All visible ledges end at the boundary of the solid foundation.
-            g.masonry(
-                centre - Vec3::Y * 0.12,
-                d.size() - Vec3::Y * 0.24,
-                Quat::IDENTITY,
-                3.,
-                0.84,
-            );
-            g.masonry(
-                d.top() - Vec3::Y * 0.12,
-                vec3(8., 0.24, 8.),
-                Quat::IDENTITY,
-                3.,
-                1.12,
-            );
-            for sign in [-1., 1.] {
-                for axis in [Vec3::X, Vec3::Z] {
-                    let side = axis.cross(Vec3::Y);
-                    let edge = d.top() + axis * sign * 3.88 + Vec3::Y * 0.004;
-                    g.rod(edge - side * 3.88, edge + side * 3.88, 0.014, 0xb69963);
-                    for i in -3..=3 {
-                        let tick = d.top() + side * i as f32 + Vec3::Y * 0.004;
-                        g.rod(
-                            tick + axis * sign * 3.78,
-                            tick + axis * sign * 4.,
-                            0.009,
-                            0xffdfad,
-                        );
-                    }
-                }
-            }
+            g.masonry(d.center(), d.size(), Quat::IDENTITY, 15., 1.09);
         }
         for &b in &self.blocks {
             Self::piece(g, b.deck().center(), Quat::IDENTITY, 1., b.kind);
@@ -506,13 +450,12 @@ impl Sandbox {
         u.frame(330., 150., 620., 405., 0x100f10, 0xe6c388);
         u.label("Bridge materials", 640., 198., 40., 0xe6c388);
         u.label(
-            "Limited stock returns when a placed block is removed",
+            "Place and remove any material freely",
             640.,
             234.,
             17.,
             0xf5ead3,
         );
-        let counts = self.counts();
         for i in 0..3 {
             let x = 365. + i as f32 * 183.;
             let active = self.selected as usize == i;
@@ -525,7 +468,7 @@ impl Sandbox {
                 if active { 0xe6c388 } else { 0x6a604e },
             );
             u.label(MATERIALS[i], x + 82., 318., 20., 0xf5ead3);
-            u.label(&format!("{} left", counts[i]), x + 82., 354., 17., 0xdccbab);
+            u.label("∞ available", x + 82., 354., 17., 0xdccbab);
             if u.button(
                 &format!("Select  {}", i + 1),
                 x + 16.,
@@ -551,11 +494,7 @@ impl Sandbox {
         u.rect(24., 24., 3., 103., GOLD);
         u.text("Creative Build", 44., 48., 25., CREAM, false);
         u.text(
-            &format!(
-                "{} placed    /    {} remaining",
-                self.blocks.len(),
-                self.stock.iter().sum::<u8>()
-            ),
+            &format!("{} placed    /    unlimited blocks", self.blocks.len()),
             44.,
             80.,
             17.,
@@ -632,13 +571,7 @@ impl Sandbox {
                 if active { GOLD } else { CREAM },
                 false,
             );
-            u.label(
-                &self.stock[i].to_string(),
-                x + 110.,
-                668.,
-                19.,
-                if self.stock[i] == 0 { 0xf29274 } else { CREAM },
-            );
+            u.label("∞", x + 110., 668., 19., CREAM);
         }
         let hint = if self.notice_until > 0. {
             &self.notice
@@ -679,13 +612,13 @@ impl Sandbox {
 mod tests {
     use super::*;
     #[test]
-    fn starts_with_three_islands_and_small_finite_inventory() {
+    fn starts_with_three_islands_and_unlimited_building_materials() {
         let b = Sandbox::default();
         assert_eq!(islands().len(), 3);
         assert!(b.blocks.is_empty());
-        assert_eq!(b.stock, [22, 30, 12]);
+        assert_eq!(b.stock, STOCK);
         assert_eq!(b.decks().len(), islands().len() + 1);
-        assert_eq!(b.counts(), [22, 30, 12]);
+        assert_eq!(b.counts(), STOCK);
     }
     #[test]
     fn build_action_notices_expire_without_needing_a_graphics_context() {
@@ -710,7 +643,7 @@ mod tests {
         assert_eq!(target.deck().min.y, hit.surface.max.y);
         b.selected = 1;
         b.apply(&mut h, Some(hit), Action::Place);
-        assert_eq!(b.stock[1], 29);
+        assert_eq!(b.stock, STOCK);
         let placed = *b.blocks.last().unwrap();
         assert_eq!(target, placed);
         let aim = placed.deck().center() - Vec3::Y * 0.25 - h.eye();
@@ -719,7 +652,7 @@ mod tests {
         let hit = b.hit(&h).unwrap();
         assert_eq!(hit.placed.map(|i| b.blocks[i]), Some(placed));
         b.apply(&mut h, Some(hit), Action::Break);
-        assert_eq!(b.stock[1], 30);
+        assert_eq!(b.stock, STOCK);
     }
 
     #[test]
@@ -730,7 +663,6 @@ mod tests {
         };
         let mut b = Sandbox::default();
         b.blocks.push(base);
-        b.stock[1] -= 1;
         for axis in Vec3::AXES {
             for sign in [-1., 1.] {
                 let normal = axis * sign;
@@ -740,6 +672,14 @@ mod tests {
                 assert_eq!(hit.cell(), base.cell + normal.as_ivec3());
                 assert_eq!(hit.face, normal);
             }
+        }
+        for i in 0..80 {
+            assert!(b
+                .available(Block {
+                    cell: ivec3(-21 + i / 16, 9, i % 16 - 8),
+                    kind: (i % 3) as u8
+                })
+                .is_ok());
         }
     }
     #[test]

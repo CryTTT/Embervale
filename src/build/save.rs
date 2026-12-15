@@ -1,13 +1,14 @@
 //! A local snapshot contains only grid cells and their materials. Inventory,
 //! collision and the return position are reconstructed from validated pieces.
 use super::*;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 const FORMAT: u8 = 1;
-const MAX_FILE: u64 = 16 * 1024;
+const MAX_FILE: u64 = 4 * 1024 * 1024;
+const MAX_BLOCKS: usize = 44 * 44 * 17;
 const MAX_EDITS: usize = 64;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -71,17 +72,29 @@ fn put(path: &Path, last: &Option<Vec<u8>>, bytes: &[u8]) -> io::Result<()> {
 impl Sandbox {
     fn decode(bytes: &[u8]) -> Option<Self> {
         let snapshot: Snapshot = serde_json::from_slice(bytes).ok()?;
-        if snapshot.version != FORMAT || snapshot.blocks.len() > STOCK.iter().sum::<u8>() as usize {
+        if snapshot.version != FORMAT || snapshot.blocks.len() > MAX_BLOCKS {
             return None;
         }
         let mut scene = Self::default();
+        let mut occupied = HashSet::with_capacity(snapshot.blocks.len());
         for block in snapshot.blocks {
-            scene.available(block).ok()?;
-            scene.stock[block.kind as usize] -= 1;
+            let cell = block.cell;
+            if !(-LIMIT..LIMIT).contains(&cell.x)
+                || !(-LIMIT..LIMIT).contains(&cell.z)
+                || !(MEADOW as i32..HEIGHT).contains(&cell.y)
+                || block.kind as usize >= MATERIALS.len()
+                || !occupied.insert(cell)
+            {
+                return None;
+            }
+            let center = block.deck().center();
+            if islands()
+                .iter()
+                .any(|d| center.cmpge(d.min).all() && center.cmplt(d.max).all())
+            {
+                return None;
+            }
             scene.blocks.push(block);
-        }
-        if scene.stock[scene.selected as usize] == 0 {
-            scene.selected = scene.stock.iter().position(|n| *n > 0).unwrap_or(0) as u8;
         }
         Some(scene)
     }
@@ -182,9 +195,6 @@ impl Sandbox {
                 .push(std::mem::replace(&mut self.blocks, prev));
         }
         self.stock = STOCK;
-        for b in &self.blocks {
-            self.stock[b.kind as usize] -= 1;
-        }
         self.sync_build(hero);
         self.notice(if redo { "Edit redone" } else { "Edit undone" });
     }
@@ -208,6 +218,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn local_build_loads_over_sixty_four_placed_blocks() {
+        let blocks=(0..128)
+            .map(|i|Block{
+                cell:ivec3(-21+i/16,9,i%16-8),
+                kind:(i%MATERIALS.len()) as u8,
+            })
+            .collect();
+        let bytes=serde_json::to_vec(&Snapshot{version:FORMAT,blocks}).unwrap();
+        let restored=Sandbox::decode(&bytes).expect("valid construction has no stock cap");
+        assert_eq!(restored.blocks.len(),128);
+        assert_eq!(restored.stock,STOCK);
+    }
+
+    #[test]
     fn creative_snapshot_reloads_the_crossing_and_protects_external_edits() {
         let dir = std::env::temp_dir().join(format!(
             "embervale-creative-{}-{}",
@@ -225,7 +249,7 @@ mod tests {
         b.bridge_preview(&mut h);
         let mut restored = Sandbox::load_file(path.clone()).unwrap();
         assert_eq!(restored.blocks, b.blocks);
-        assert_eq!(restored.stock, b.stock);
+        assert_eq!(restored.stock, STOCK);
         restored.spawn(&mut h);
         assert_eq!(h.build_decks.len(), 11);
         b.clear(&mut h);
@@ -264,12 +288,7 @@ mod tests {
                 cell: ivec3(i32::MAX, 5, 0),
                 ..first
             }],
-            (0..13)
-                .map(|i| Block {
-                    cell: ivec3(5, 6, i),
-                    ..first
-                })
-                .collect(),
+            vec![first; MAX_BLOCKS + 1],
         ];
         for blocks in cases {
             let data = serde_json::to_vec(&Snapshot {
@@ -301,7 +320,7 @@ mod tests {
         b.selected = 0;
         b.apply(&mut h, hit, Action::Place).unwrap();
         b.edit_history(&mut h, true);
-        assert_eq!(b.stock, [21, 30, 12]);
+        assert_eq!(b.stock, STOCK);
         assert_eq!(b.blocks.len(), 1);
     }
 }

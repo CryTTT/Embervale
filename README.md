@@ -73,14 +73,14 @@ Choose **Sky Trail** or press **G** in the lobby. Follow the arrows through 120 
 
 ### Creative Build
 
-Select **Creative Build** on the title screen. You start on the western island with 22 stone, 30 oak and 12 rope-bound blocks. Your first project can be a bridge across both gaps.
+Select **Creative Build** on the title screen. Stone, oak and rope-bound blocks are unlimited. Build bridges, stack walls or fill the marked islands. Placement is limited by the size of the local build area, not by an item count.
 
 | Action | Input |
 | --- | --- |
 | Place a cube | **Right-click** the top, side or underside of a nearby surface. You can also build on the meadow. |
-| Break and recover a cube | **Left-click** a block you placed. The foundations and meadow are permanent. |
+| Break a cube | **Left-click** a block you placed. The foundations and meadow are permanent. Block supply stays unlimited. |
 | Build or break repeatedly | Hold the corresponding button. Each edit uses the face under your crosshair. |
-| Choose material | **1–3**, mouse wheel, or **E** for the material inventory |
+| Choose material | **1–3**, mouse wheel, or **E** for the material inventory. Each material shows **∞**. |
 | Undo / redo | **U** / **Y** or the pause menu. Up to 64 edits are remembered while the game is open. |
 | Start over | **Esc → Clear build… → Clear all blocks**. Undo also restores a cleared build. |
 | Return to the starting island | **C** or **Esc → Return to island** |
@@ -89,6 +89,18 @@ Select **Creative Build** on the title screen. You start on the western island w
 To build a level bridge, turn around to face the island you're standing on and hold **Shift + S** until you stop at the edge. Look almost straight down at the exposed side. When **Level bridge** appears, keep backing up and hold **right-click**. Aiming at the top face builds upward instead. A green outline shows the next one-metre cube. Red means the position is blocked, beyond the boundary or out of stock. You can reach up to five metres. Building is local to this computer.
 
 Creative autosaves after you place, remove, undo, redo or clear blocks. Open **Creative Build** again to continue. One local build is stored at `%LOCALAPPDATA%\Embervale\creative.json`. Close the game before copying that file to back it up or transferring it to another PC. Save warnings appear below the material count and in the pause menu. If the file is unreadable or has been changed by a second copy of the game, the game keeps your edits in memory and preserves the file on disk. Creative builds are single-player. Internet duels and chat use separate rooms.
+
+### Screenshots from the Windows build
+
+These captures come from the executable build, not concept art. Their full-size versions live at `docs/screenshots/` and are included in the Git repository.
+
+![Starting island with unlimited materials and the placement preview](docs/screenshots/creative-build.png)
+
+![A seven-block oak bridge between two solid islands](docs/screenshots/creative-bridge.png)
+
+![Creative pause menu with auto-sprint and build controls](docs/screenshots/creative-menu.png)
+
+![First-person duel with the character's animated hand and sword](docs/screenshots/duel-first-person.png)
 
 ## Build the game from source
 
@@ -106,7 +118,7 @@ From a Windows PowerShell with the toolchain and required native libraries confi
 .\Publish-Game.ps1 -Destination .\dist -LocalProfile
 ~~~
 
-The script requires the detailed local character pack. It runs release tests and stages the game before replacing the destination copy. It tests both LAN combat profiles and hashes the resulting executable. LocalProfile adds a camera-profile check.
+The script requires the character pack listed below. It runs the release checks and captures the game before replacing the destination copy. It tests both LAN combat profiles and hashes the resulting executable. `-LocalProfile` adds a camera-profile check, and `-Internet` checks a two-client relay room. See [the release guide](docs/RELEASING.md) for the Git commands and exact paths.
 
 To check an internet invite, relay connection and full online duel before you package, add the PowerShell switch **-Internet**. That test disables direct network paths and checks the private invite, plaza chat, match challenge, sword contact, final score, rematch and disconnect. The public relay must be reachable. The resulting test does not create a public room or publish an invite. The script saves its screenshots and verification files under target/package-check. Windows releases bundle the skinned asset pack, so the packaged release script checks embedded assets. If the output audio device is unavailable, the game still runs silently.
 

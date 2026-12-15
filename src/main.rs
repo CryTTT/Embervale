@@ -684,6 +684,7 @@ fn main(){
  if frame==242{get_screen_data().export_png("test-invite.png");s.home();s.enter_build();}
  if frame==245{
      get_screen_data().export_png("test-build.png");
+     if !s.settings.auto_sprint {s.settings.toggle_sprint(true)}
      let mut h=s.actual.p[0].clone();
      s.sandbox.bridge_preview(&mut h);
      s.controls=h.input;s.actual.p[0]=h;s.view=1;

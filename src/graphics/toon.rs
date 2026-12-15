@@ -8,7 +8,7 @@ pub(super) struct Toon {
 }
 
 impl Toon {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(ground: &Texture2D) -> Self {
         let mat = load_material(
             ShaderSource::Glsl {
                 vertex: r#"#version 100
@@ -35,7 +35,8 @@ impl Toon {
                     uv = texcoord;
                     gl_Position = Projection * world;
                 }"#,
-                fragment: &super::shadow::fragment(include_str!("toon.frag")),
+                fragment: &super::shadow::fragment(include_str!("toon.frag"))
+                    .replace("// @craft", include_str!("craft.glsl")),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -54,6 +55,7 @@ impl Toon {
                     "Paving".into(),
                     "SunDepth".into(),
                     "Cast".into(),
+                    "Flagstone".into(),
                 ],
                 uniforms: vec![
                     UniformDesc::new("Time", UniformType::Float1),
@@ -80,6 +82,7 @@ impl Toon {
             shader.set_texture("Paving", normals.clone());
             shader.set_texture("Stone", stone.clone());
             shader.set_texture("Oak", oak.clone());
+            shader.set_texture("Flagstone", ground.clone());
         }
         Self {
             mat: mat.ok(),

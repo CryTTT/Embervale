@@ -18,7 +18,11 @@ impl Graphics {
                     let delta = half * (n * side + u * a * side + v * b);
                     let p = center + r * delta;
                     let light = (0.76 + 0.23 * normal.dot(SUN_DIR) + 0.09 * normal.y) * shade;
-                    let uv = vec2(u.dot(delta) + center.x + center.z, -v.dot(delta) - center.y);
+                    let uv = if material >= 12. {
+                        vec2(a*0.5+0.5, b*0.5+0.5)
+                    } else {
+                        vec2(u.dot(delta) + center.x + center.z, -v.dot(delta) - center.y)
+                    };
                     mesh.vertices.push(vtx(
                         p,
                         uv,

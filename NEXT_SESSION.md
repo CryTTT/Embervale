@@ -1,45 +1,48 @@
-# Embervale continuation notes
+# Embervale handover
 
-## Current release
+## Current workspace
 
-Embervale is a Windows native Rust game using Bevy 0.15.3 to schedule its simulation and Macroquad/miniquad for input and rendering. The active source checkout is `work/native` on `codex/embervale-polish`; GitHub `main` receives the verified release commits. Check `git status` and the latest `TEAM/messages` before editing.
+- Native Windows game at `C:\Users\user\Documents\Codex\2026-12-12\m\work\native`.
+- GitHub repository `CryTTT/Embervale`; active branch `codex/embervale-polish`; releases go to `main`.
+- Packaged executable at `C:\Users\user\Documents\Codex\2026-12-12\m\outputs\Embervale.exe`. The desktop shortcut opens this file.
+- Build and release steps, the output path, and checked-in screenshots are recorded in `docs/RELEASING.md` and the root `README.md`.
+- Latest shared commits before the current pass: `9ee20bc`, with earlier saves, bridge fixes, infinite sprint toggle, and shadows below it. Check `git log` for current SHA.
 
-Version 0.4.0 adds a local Creative Build sandbox, a geometric valley terrain pass, and a three-character selection roster. The build mode uses three solid islands, a finite stock of stone, oak and rope pieces, adjacent placement, removal/refunds, a placement outline, and collision that supports walking, jumping and landing. It is a local prototype and does not save or synchronize building. `assets/valley/README.txt` records the two new CC0 texture sources.
+## Work in progress
 
-The duel modes still use the existing authoritative 120 Hz world simulation. Reach, fishing-rod interruption, hotbar rebinding, animation choreography, parkour collision and internet relay checks were improved in the commits immediately before this release. The saved Auto-sprint switch (Z) requests the same forward sprint as holding Ctrl. The temporary Auto-run switch (N) also supplies a forward input. Keep them independent.
+Current pass bumps the package to v0.5.0. It replaces the last 64 stone/oak/rope inventory caps with unlimited supply, adds a gait-driven first-person build hand, softens combat impact audio, improves Creative island and cube surfacing, and adds real gameplay screenshots and a documented manual GitHub release process. Check the worktree and package report before publishing. Do not stage the TEAM junction or unrelated reserved art.
 
-## Build and play
+## Explicit user goals after this release
 
-From `work/native` in PowerShell, initialize the portable toolchain if needed and build/test with the local rig assets:
+The user wants Creative Build to become a large open world that can be explored well past the current three islands. This is not complete yet. The current build scene has a square 44 m meadow and movement clamps inherited from the duel arena. Hills and pines are rendered beyond the walkable square. Future work needs continuous terrain collision, removal of the arena movement clamp for Creative only, saved chunks or another open-world save model, and interactive objects such as trees, water or shoreline activities. Coordinate terrain art changes with Antigravity and reuse one deterministic height function for both rendering and player collision. Preserve duel and Sky Trail bounds.
+
+The user also wants the held block to track the first-person hand correctly while moving, lower-irritation combat audio, and useful free sound creation options. Current code animates the hand and block together with the gait, and softens the procedural hit mix. A test with real movement and direct user listening is still needed. Adobe Firefly currently offers a free daily allowance and WAV export for sound-effect generation. Check current terms before shipping its output. Do not include downloaded sounds without recording their creator and license.
+
+## Creative Build controls and save
+
+- Right-click places a cube on the targeted face. Left-click breaks only player-placed cubes.
+- WASD and mouse move and aim, Space jumps, Shift allows a careful walk to ledges, 1–3 or wheel selects Stone, Oak or Rope, E opens the material picker.
+- The HUD says unlimited for each type. The build region is still spatially bounded pending the open-world work above.
+- C returns to the start. E or Escape closes the material screen. V/F5 switches first/rear view. Z toggles persistent auto-sprint. N toggles temporary auto-run. U/Y undo/redo.
+- Local build saves to `%LOCALAPPDATA%\Embervale\creative.json`. The current format is validated, bounded to the present build region, and does not synchronize online. Undo keeps 64 edits in memory.
+
+## Implementation notes
+
+The application uses Rust, Bevy 0.15.3 for simulation scheduling and Macroquad/miniquad for input and rendering. Creative collision and placement share solid cubic deck bounds. Internet duels remain private host-and-invite rooms over the relay. There is no persistent public lobby or permanent server.
+
+Previously measured at 1280×720 on Intel Iris Xe: a fixed 839-frame duel averaged 16.71 ms and ran at 59.9 FPS after spatial view culling, compared with 27.58 ms and 36.3 FPS before. Treat this as a single-machine reference, not a cross-device guarantee.
+
+## Antigravity ownership
+
+See the latest `TEAM/messages/*.md` handover. Antigravity owns `src/graphics/valley.rs`, `src/graphics/valley.frag`, `assets/valley/` and new `assets/world/` visual work on its own branch. Codex owns gameplay, Creative saves, input and UI, screenshots, package and release. Do not edit the other agent's branch or merge into main without coordinating here.
+
+## Package command
 
 ```powershell
+Set-Location -LiteralPath 'C:\Users\user\Documents\Codex\2026-12-12\m\work\native'
 . .\tools\Use-WorkspaceRust.ps1
-$env:EMBER_REQUIRE_SKINS = "1"
-cargo test --release --locked
-cargo build --release --locked
+$env:EMBER_REQUIRE_SKINS = '1'
+.Publish-Game.ps1 -Destination ..\..\outputs -LocalProfile -Internet
 ```
 
-For the verified Windows package and multiplayer checks, run:
-
-```powershell
-. .\tools\Use-WorkspaceRust.ps1
-.\Publish-Game.ps1 -Destination ..\..\outputs -LocalProfile -Internet
-```
-
-Play `m\outputs\Embervale.exe`. On the title screen choose **Creative Build**. WASD and mouse move and aim, Space jumps, 1–3 or scroll selects a material, right-click places and left-click removes. Hold either button to repeat. Use E for the material inventory, C to return to the first island and Esc for the menu. V switches between first person and rear chase in the sandbox. The three duel activities also support front view, internet rooms and chat.
-
-## Best next improvements
-
-1. Run and inspect the new `Creative-Build.png` capture at normal resolution. Check the block outline, held piece, island spacing, camera start point and exposed seams. Fix any scene or control mismatch before expanding the sandbox.
-2. Let players save and reopen a local build. Add a bounded, versioned file format with validation before considering network building.
-3. Move build state into the host-authoritative network protocol only after a basic place/remove/save flow is stable. Validate range, inventory, collision, packet rate, player capacity and disconnect cleanup on the host.
-4. Improve terrain detail and lighting. The current valley is a hand-built height mesh with diffuse textures, procedural ridges, tree geometry and a lake. The downloaded normal maps are not currently used. Add a stable tangent or triplanar normal mapping path, more realistic tree silhouettes and shadows, then capture a side-by-side performance report.
-5. Continue combat work from observable measurements: check sword ray and three metre reach while moving, sprint resets, rod interrupts, knockback height, bot spacing and latency over the relay path. Avoid balance changes without an in-game repro and a regression test.
-6. Revisit the missing permanent public lobby, moderation, account system and production hosting only when the product and privacy policy are defined. Current online rooms are private invite rooms hosted by one player; the host has to remain online.
-
-## Limitations to keep visible
-
-- Creative Build is a single-player local prototype. It is not persistent, shared or a Bed Wars mode.
-- The custom renderer is not a modern PBR pipeline. The landscape and animation pass are a foundation, not equivalent to Black Myth: Wukong or a large studio production.
-- The GitHub source archive omits local Mixamo FBX files and baked rigs. Build from source with the matching local character pack or use the downloadable Windows release.
-- Review ignored and untracked files before staging. During the last pass, `assets/favicon.svg`, `assets/keep/canopy.png`, `assets/keep/wall_normal.png` and `bake_canopy.py` were reserved for another contributor and were intentionally left untouched.
+Read `docs/RELEASING.md` before creating a tag. It documents `tools/package_windows.py`, the upload script in the parent checkout, the staging folder and exact release URLs.

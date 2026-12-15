@@ -41,13 +41,13 @@ fn sample(id: usize, variant: usize) -> Vec<i16> {
         .map(|i| {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let noise = seed as i32 as f32 / i32::MAX as f32;
-            bass += 0.042 * (noise - bass);
-            mid += 0.21 * (noise - mid);
-            high += 0.50 * (noise - high);
+            bass += 0.055 * (noise - bass);
+            mid += 0.13 * (noise - mid);
+            high += 0.21 * (noise - high);
             let t = i as f32 / RATE as f32;
             let x = t * pitch;
             let ring = |hz: f32, decay: f32| (TAU * hz * x).sin() * (-decay * x).exp();
-            let transient = (1. - (-1800. * t).exp()) * ((secs - t) * 250.).min(1.);
+            let transient = (1. - (-920. * t).exp()) * ((secs - t) * 175.).min(1.);
             let rustle = mid - bass;
             let v = match id {
                 1 => rustle * 0.49 * (t / secs * std::f32::consts::PI).sin().powi(2),
@@ -57,18 +57,18 @@ fn sample(id: usize, variant: usize) -> Vec<i16> {
                     let body =
                         0.24 * ring(172., 49.) + 0.13 * ring(284., 69.) + 0.12 * ring(107., 38.);
                     match id {
-                        7 => 0.54 * (body + grain) + 0.054 * ring(543., 45.),
+                        7 => 0.36 * (body + grain) + 0.027 * ring(402., 42.),
                         8 => {
-                            0.62 * (snap + grain)
-                                + 0.14 * ring(450., 62.)
-                                + 0.075 * ring(961., 43.)
-                                + 0.06 * ring(1408., 49.)
+                            0.40 * (0.42 * snap + grain)
+                                + 0.08 * ring(392., 52.)
+                                + 0.026 * ring(723., 47.)
                         }
                         _ => {
-                            snap + body
-                                + grain
-                                + 0.078 * ring(723., 99.)
-                                + 0.055 * ring(1139., 108.)
+                            0.44 * body
+                                + 0.53 * grain
+                                + 0.36 * snap
+                                + 0.036 * ring(512., 76.)
+                                + 0.017 * ring(806., 84.)
                         }
                     }
                 }
@@ -82,17 +82,16 @@ fn sample(id: usize, variant: usize) -> Vec<i16> {
                         + rustle * 0.62 * (-34. * x).exp()
                 }
                 10 => {
-                    0.29 * ring(135., 26.)
-                        + 0.18 * ring(236., 41.)
-                        + 0.085 * ring(824., 53.)
-                        + 0.051 * ring(1270., 29.)
-                        + ((high - mid) * 0.65 + rustle * 0.7 + bass * 1.23) * (-55. * x).exp()
+                    0.23 * ring(135., 26.)
+                        + 0.14 * ring(222., 38.)
+                        + 0.035 * ring(603., 49.)
+                        + (rustle * 0.49 + bass * 1.05) * (-47. * x).exp()
                 }
                 11 => {
-                    0.20 * ring(203., 39.)
-                        + 0.09 * ring(421., 45.)
-                        + 0.13 * ring(641., 70.)
-                        + ((high - mid) * 1.3 + rustle * 0.8 + bass) * (-78. * x).exp()
+                    0.17 * ring(203., 39.)
+                        + 0.07 * ring(359., 44.)
+                        + 0.04 * ring(548., 57.)
+                        + (rustle * 0.55 + bass) * (-59. * x).exp()
                 }
                 12 | 13 => {
                     let heel = if id == 12 { 1. } else { 1.42 };
@@ -130,7 +129,7 @@ fn sample(id: usize, variant: usize) -> Vec<i16> {
                 }
                 _ => 0.08 * ring(495., 50.) + 0.06 * ring(743., 60.),
             };
-            (v.tanh() * transient * 17200.) as i16
+            (v.tanh() * transient * 14500.) as i16
         })
         .collect()
 }
@@ -202,7 +201,7 @@ pub fn collect(w: &World, prev: &World, id: u32, out: &mut Vec<Cue>) {
         out.push(Cue::spatial(if p.result == 1 { 5 } else { 6 }, 0., 0.53))
     }
     if p.hp < old.hp {
-        out.push(Cue::spatial(if p.blocking { 8 } else { 7 }, 0., 0.93))
+        out.push(Cue::spatial(if p.blocking { 8 } else { 7 }, 0., 0.66))
     }
     let (Some(q), Some(last)) = (w.get(p.enemy), prev.get(p.enemy)) else {
         return;
@@ -219,7 +218,7 @@ pub fn collect(w: &World, prev: &World, id: u32, out: &mut Vec<Cue>) {
             Some(Kind::Arrow) => 11,
             _ => 2,
         };
-        out.push(Cue::spatial(id, pan * 0.57, 1.));
+        out.push(Cue::spatial(id, pan * 0.57, 0.76));
     }
     if p.score.interrupts > old.score.interrupts || q.score.interrupts > last.score.interrupts {
         out.push(Cue::spatial(9, pan * 0.4, 0.92));
@@ -234,7 +233,8 @@ fn impact_variants_are_distinct_and_fade_to_silence() {
         let data = sample(id, v);
         assert_eq!(data[0], 0);
         assert!(data.last().unwrap().abs() < 20);
-        assert!(data.iter().any(|x| x.abs() > 2500));
+        let peak = data.iter().map(|x| x.abs()).max().unwrap_or(0);
+        assert!(peak > 1600, "impact {id}, variant {v} peak {peak}");
         assert_ne!(data, sample(id, (v + 1) % VARIANTS));
         preview.extend(data);
         preview.extend(std::iter::repeat(0).take(15000));

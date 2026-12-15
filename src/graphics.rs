@@ -285,7 +285,7 @@ impl Graphics{
  let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny"),part!("foliage"),part!("baluster"),part!("arch"),part!("ivy")];
  let sky=sky::Sky::new();
  let valley=valley::Valley::new();
- let toon=toon::Toon::new();
+ let toon=toon::Toon::new(&ground);
  surface(&ground,true);
  let mut floor=blank();floor.texture=Some(ground);
  // Vertex ambient occlusion around the perimeter complements the sunlight depth map.
