@@ -1,5 +1,14 @@
 # Build and release Embervale
 
+## Published Windows release
+
+- Download: [Embervale-Windows-x64.zip](https://github.com/CryTTT/Embervale/releases/download/v0.5.0/Embervale-Windows-x64.zip) · [SHA-256 file](https://github.com/CryTTT/Embervale/releases/download/v0.5.0/SHA256SUMS.txt) · [release page](https://github.com/CryTTT/Embervale/releases/tag/v0.5.0)
+- Tagged source commit: `aae0449887268527892c2e0d31568dad0f6114cf` (`v0.5.0`). The native release pipeline passed 97 Rust tests, local networking, audio, profile and forced-relay internet checks.
+- ZIP SHA-256: `1a21dbc24dca05ed3e43a20e7201b6058d76c70df3bddca3a456babd6977595d`.
+- Local executable: `C:\Users\user\Documents\Codex\2026-12-12\m\outputs\Embervale.exe`; executable SHA-256: `9327f2d66ed232de6b567e24a0503aa72987341fb6abb9964d6b321ce17f133c`.
+
+Creative still uses the island-sized walkable area. Expansive terrain and interactive world features remain in progress.
+
 The native game source is checked out at `C:\Users\user\Documents\Codex\2026-12-12\m\work\native`. The active working branch is `codex/embervale-polish`. The release is pushed to GitHub's `main` branch in `CryTTT/Embervale`.
 
 ## Where to find the files

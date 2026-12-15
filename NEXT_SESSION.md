@@ -6,17 +6,19 @@
 - GitHub repository `CryTTT/Embervale`; active branch `codex/embervale-polish`; releases go to `main`.
 - Packaged executable at `C:\Users\user\Documents\Codex\2026-12-12\m\outputs\Embervale.exe`. The desktop shortcut opens this file.
 - Build and release steps, the output path, and checked-in screenshots are recorded in `docs/RELEASING.md` and the root `README.md`.
-- Latest shared code commit: `62be89c` (`Release Embervale 0.5.0`), pushed to `main` and `codex/embervale-polish`. The 0.5.0 GitHub release is still pending its clean package, smoke checks and uploaded tag.
+- Published release: [`v0.5.0`](https://github.com/CryTTT/Embervale/releases/tag/v0.5.0), tagged at tested source commit `aae0449887268527892c2e0d31568dad0f6114cf` on `main` and `codex/embervale-polish`.
+- Release ZIP: `C:\Users\user\Documents\Codex\2026-12-12\m\release-staging\Embervale-Windows-x64.zip`. Its SHA-256 is `1a21dbc24dca05ed3e43a20e7201b6058d76c70df3bddca3a456babd6977595d`.
+- Latest handover messages are in `C:\Users\user\Documents\Codex\2026-12-12\m\work\Embervale-Team\messages`. Antigravity acknowledged the environment handoff from `9ee20bc`; it still needs to sync from the published release baseline before continuing its valley branch.
 
 ## Work in progress
 
-The v0.5.0 source commit replaces the last 64 stone/oak/rope inventory caps with unlimited supply, adds a gait-driven first-person build hand, softens combat impact audio, improves Creative island and cube surfacing, and adds gameplay screenshots and the release guide. A release is not published until its clean package passes the release checks and GitHub has tag `v0.5.0`. Do not stage the TEAM junction or unrelated reserved art.
+The published v0.5.0 includes unlimited stone/oak/rope, gait-driven first-person build-hand movement, softer procedural impact audio, improved Creative block surfacing, pines, shadows, screenshots and the release guide. The Windows release passed 97 tests plus smoke, audio, profile, direct-room and internet-relay checks. The installed executable hash is in `outputs/Build.txt`. Do not stage the local mailbox or unrelated reserved art.
 
-## Explicit user goals after this release
+## Incomplete user goals for the next update
 
 The user wants Creative Build to become a large open world that can be explored well past the current three islands. This is not complete yet. The current build scene has a square 44 m meadow and movement clamps inherited from the duel arena. Hills and pines are rendered beyond the walkable square. Future work needs continuous terrain collision, removal of the arena movement clamp for Creative only, saved chunks or another open-world save model, and interactive objects such as trees, water or shoreline activities. Coordinate terrain art changes with Antigravity and reuse one deterministic height function for both rendering and player collision. Preserve duel and Sky Trail bounds.
 
-The user also wants the held block to track the first-person hand correctly while moving, lower-irritation combat audio, and useful free sound creation options. Current code animates the hand and block together with the gait, and softens the procedural hit mix. A test with real movement and direct user listening is still needed. Adobe Firefly currently offers a free daily allowance and WAV export for sound-effect generation. Check current terms before shipping its output. Do not include downloaded sounds without recording their creator and license.
+The held block now moves with the first-person build hand, but get the user to check the feel in a live run. Combat audio is still procedural and was only softened. The user asked about original sound assets. Adobe Firefly, ElevenLabs, Pixabay and Freesound options were shared in chat; wait for WAVs or create original effects and record each asset's license before adding them.
 
 ## Creative Build controls and save
 
