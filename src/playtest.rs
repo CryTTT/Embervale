@@ -4,6 +4,34 @@ use super::*;
 use std::io::Write;
 
 pub const FRAMES: u32 = 900;
+pub const REVIEW_FRAMES: u32 = 360;
+// Capture the live renderer and the real control/physics pipeline. Three
+// two-second bursts use different actors, an interruption and a perspective
+// change. No scripted bone transforms or time scaling.
+pub fn motion_review(s: &mut Client) {
+    let n = s.smoke_frame % 120;
+    if n == 0 {
+        s.skin = (s.smoke_frame / 120) as usize;
+        s.solo(false);
+        s.actual.act(2, Cmd::Join("Rowan".into(), (s.skin + 1) % 3));
+        s.actual.act(2, Cmd::Duel(1, 0));
+        s.cmd(Cmd::Accept);
+        s.view = 0;
+    }
+    let t = n as f32 / 60.;
+    s.controls = Input {
+        yaw: 0.14 * (t * 1.5).sin(),
+        pitch: -0.045,
+        attack: ((8..=76).contains(&n) && (n - 8) % 6 == 0) || matches!(n, 89 | 102),
+        hold: (77..89).contains(&n) || n == 94,
+        slot: if (94..102).contains(&n) { 2 } else { 0 },
+        x: if (45..75).contains(&n) { 0.65 } else { 0. },
+        ..Default::default()
+    };
+    if s.skin == 2 && n > 24 {
+        s.view = 2
+    }
+}
 pub fn drive(s: &mut Client) {
     let n = s.smoke_frame;
     if n == 0 || n == 660 {
@@ -90,9 +118,14 @@ impl Run {
         } else if n > 60 {
             self.times.push(get_frame_time() * 1000.);
         }
-        if n + 1 == FRAMES {
+        let frames = if s.motion_review {
+            REVIEW_FRAMES
+        } else {
+            FRAMES
+        };
+        if n + 1 == frames {
             if self.frames.is_some() {
-                audio::preview(&self.events, FRAMES);
+                audio::preview(&self.events, frames);
             } else {
                 self.times.sort_by(f32::total_cmp);
                 let n = self.times.len();

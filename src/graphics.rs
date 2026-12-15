@@ -1,4 +1,4 @@
-#[cfg(skinned)]
+mod choreography;
 mod action;
 mod sky;
 mod keep;
@@ -86,7 +86,7 @@ const SHADOW_RING:[(f32,f32);12]=[
 ];
 #[derive(Clone,Copy,Default)]
 struct AnimState{
- #[cfg(skinned)] action:action::Action,
+ action:action::Action,
  prev_pos:Vec3,
  hit_direction:Vec3,
  last_flash:f32,
@@ -110,7 +110,7 @@ struct AnimState{
 }
 impl AnimState{
  fn step(&mut self,p:&Hero,dt:f32)->bool{
-  #[cfg(skinned)] {
+  {
    if !self.init || p.pos.distance_squared(self.prev_pos)>4.{self.action=action::Action::rested();}
    self.action.advance(p,dt,self.smooth_vel);
   }
@@ -617,12 +617,16 @@ impl Graphics{
  let skin=me.skin.min(3);
  let cloth=[0x2051bc,0x08744f,0x792dcc,0xc12e38][skin];
  let arm_col=[SILVER,0x3b9862,0x924ace,0xf18827][skin];
- let phase=1.-(me.attack/0.22).clamp(0.,1.);
- let swing=(phase*PI).sin();
- let tilt=if me.blocking{0.62}else{0.27+swing*0.43};
- let anchor=eye+right*(0.396-swing*0.126+0.019*sway)+f*(0.61+me.charge*0.18+swing*0.12)-up*(0.286-0.035*swing+0.028*sway.abs()+0.004*(time*2.7).sin());
+ let action=self.anims[&me.id].action;
  let turn=Quat::from_rotation_y(-me.yaw)*Quat::from_rotation_x(me.pitch);
- let r=turn*Quat::from_rotation_z(if me.blocking{1.12}else{0.285+swing*0.89})*Quat::from_rotation_x(-tilt);
+ let pose=action.view();
+ let (anchor,r)=if item==1{
+  (eye+turn*(pose.hand+vec3(0.019*sway,-0.022*sway.abs()+0.004*(time*2.7).sin(),0.)),turn*pose.rotation())
+ }else{
+  let stroke=action.cut(me,true);
+  let anchor=eye+right*(0.396+0.019*sway)+f*(0.61+me.charge*0.18+stroke.force*0.12)-up*(0.286-0.035*stroke.wind+0.028*sway.abs());
+  (anchor,turn*Quat::from_rotation_z(0.285)*Quat::from_rotation_x(-0.27-stroke.force*0.82))
+ };
  self.weapon(anchor,r,item,me.charge,if item==1{0.594}else{0.54});
  let elbow=eye+right*0.39-up*0.40+f*0.21;
  let wrist=elbow.lerp(anchor,0.78);

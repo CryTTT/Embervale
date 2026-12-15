@@ -399,7 +399,10 @@ impl World{
      }
  }
  p.attack=(p.attack-dt).max(0.);p.flash=(p.flash-dt).max(0.);if p.flash<1e-6{p.flash=0.}
- let c=p.input;p.input.attack=false;p.input.drop=false;p.slot=c.slot;
+ let c=p.input;p.input.attack=false;p.input.drop=false;
+ // A cast's visual timer must never suppress the first click after a swap.
+ if p.slot!=c.slot {p.attack=0.;}
+ p.slot=c.slot;
  let dir=forward(c.yaw);
  if let Some((at,slot,w,when))=p.drop{if self.time>when&&p.pos.distance(at)<1.25{p.gear[slot]=w;p.drop=None}}
  if c.drop&&p.drop.is_none()&&p.weapon()>0{let mut at=p.pos+dir*1.8;at.y=0.;at=at.clamp(Vec3::splat(-ARENA_LIMIT+0.1),Vec3::splat(ARENA_LIMIT-0.1));p.drop=Some((at,p.slot,p.weapon(),self.time+0.65));p.gear[p.slot]=0;}
@@ -1027,6 +1030,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn cast_then_immediate_slot_switch_starts_a_fresh_sword_animation() {
+        let mut w=lobby();
+        w.pair(1,2,0);
+        w.p[0].pos=Vec3::Z*2.2;
+        w.p[1].pos=Vec3::ZERO;
+        w.act(1,Cmd::Controls(Input{slot:2,hold:true,..Default::default()}));
+        w.update(STEP);
+        assert!(w.p[0].float.is_some());
+        w.act(1,Cmd::Controls(Input{slot:0,attack:true,..Default::default()}));
+        w.update(STEP);
+        assert!(w.p[0].float.is_none());
+        assert_eq!(w.p[0].attack,0.22);
+        assert_eq!(w.p[1].hp,100-SWORD_DAMAGE);
+    }
     #[test]
     fn switching_slots_retracts_rod_and_guard_rejects_it() {
         let mut w=lobby();

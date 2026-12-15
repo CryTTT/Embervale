@@ -3,6 +3,8 @@ use super::*;
 use macroquad::miniquad::Comparison;
 #[path = "stance.rs"]
 mod stance;
+#[path = "viewarm.rs"]
+mod viewarm;
 
 type Joint = (String, i32, Vec3);
 type Point = (Vec3, Vec3, [usize; 4], [f32; 4]);
@@ -62,6 +64,7 @@ struct Actor {
 }
 pub(super) struct Actors {
     models: Vec<Actor>,
+    view_arms: Vec<viewarm::ViewArm>,
     clips: Vec<Clip>,
     shader: Material,
     scratch: Mesh,
@@ -129,7 +132,7 @@ impl Actors {
     pub(super) fn new() -> Self {
         let clips: Vec<Clip> =
             serde_json::from_slice(include_bytes!("../../rigs/clips.json")).unwrap();
-        let models = [
+        let models: Vec<Actor> = [
             include_bytes!("../../rigs/actor1.json").as_slice(),
             include_bytes!("../../rigs/actor2.json").as_slice(),
             include_bytes!("../../rigs/actor3.json").as_slice(),
@@ -185,6 +188,7 @@ impl Actors {
             }
         })
         .collect();
+        let view_arms=models.iter().map(|model|viewarm::ViewArm::bind(model,&clips)).collect();
         let shader = load_material(
             ShaderSource::Glsl {
                 vertex: r#"#version 120
@@ -219,6 +223,7 @@ impl Actors {
         .unwrap();
         Self {
             models,
+            view_arms,
             clips,
             shader,
             scratch: blank(),
@@ -487,6 +492,23 @@ impl Actor {
             if name == "Head" {
                 q = Quat::from_rotation_x(p.pitch * 0.75) * q
             }
+            // Keep the finger chain closed throughout a cut. Mixing the open
+            // fingers of a locomotion clip into the grip used to free the
+            // thumb, particularly on the unarmoured archer.
+            if item==1 && name.starts_with("RightHand") && name!="RightHand" {
+                if let Some(suffix)=name.strip_prefix("RightHandThumb"){
+                    let rest=vec3(0.77,-0.45,-0.45).normalize();
+                    let bind=|d:Vec3|Quat::from_rotation_arc(rest,d.normalize());
+                    let a=bind(vec3(0.40,-0.91,-0.09));
+                    let b=bind(vec3(0.81,-0.47,0.36));
+                    let c=bind(vec3(0.72,0.05,0.69));
+                    q=match suffix{"1"=>a,"2"=>a.inverse()*b,"3"=>b.inverse()*c,_=>I};
+                }else {
+                    q=Quat::from_rotation_z(match name.as_bytes().last(){
+                        Some(b'1')=>-1.27,Some(b'2')=>-1.45,Some(b'3')=>-0.79,_=>0.
+                    });
+                }
+            }
             q = reaction.rotation(name) * q;
             let (rotation, position) = if *parent < 0 {
                 let planted = 1. - a.air_blend;
@@ -536,12 +558,7 @@ impl Graphics {
                 -0.58 + 0.96 * stroke.wind + 0.038 * a.stride_phase.cos() * a.smooth_vel.length(),
             );
         let guard = Quat::from_rotation_z(1.1) * Quat::from_rotation_x(-0.18);
-        let sweep = vec3(
-            0.91 - 1.93 * stroke.travel,
-            0.84 - stroke.travel * 1.15,
-            -0.42 - stroke.force * 1.12,
-        );
-        let cut = Quat::from_rotation_arc(Y, sweep.normalize());
+        let cut = stroke.pose.rotation();
         let local = if item == 2 {
             turn * Quat::from_rotation_z(
                 0.38 * (1. - a.action.aim) + 0.035 + 0.07 * a.action.release,
@@ -604,33 +621,18 @@ impl Graphics {
                     * Quat::from_rotation_x(-0.38 - 1.03 * stroke.force + 0.65 * stroke.wind),
             )
         } else {
-            let ready = vec3(0.358, -0.26, -0.602);
-            let guard = vec3(0.255, -0.185, -0.61);
-            let across = vec3(
-                0.425 - 0.427 * stroke.travel,
-                -0.15 - 0.086 * stroke.travel,
-                -0.59 - 0.19 * stroke.force,
-            );
-            let anchor = ready.lerp(guard, act.guard).lerp(across, stroke.weight);
-            let blade = Quat::from_rotation_z(0.22 - 0.33 * stroke.wind)
-                * Quat::from_rotation_x(-0.38 + 0.17 * stroke.wind);
-            let cover = Quat::from_rotation_z(1.16) * Quat::from_rotation_x(-0.12);
-            let axis = vec3(
-                0.39 - 1.55 * stroke.travel,
-                0.83 - 0.98 * stroke.travel,
-                -0.56 - stroke.force * 1.25,
-            );
-            let slash = Quat::from_rotation_arc(Y, axis.normalize());
-            (
-                anchor,
-                blade.slerp(cover, act.guard).slerp(slash, stroke.weight),
-            )
+            let pose = act.view();
+            (pose.hand,pose.rotation())
         };
         let offset = offset + bob + lag + recoil;
         let anchor = eye + turn * offset;
         let arm_anchor = eye + turn * vec3(offset.x * fit, offset.y, offset.z);
         let rot = turn * Quat::from_rotation_z(0.13 * hit.twist) * local;
-        self.actors.draw(p, eye, Some((arm_anchor, turn)));
+        if item==1 {
+            self.actors.draw_view_arm(p,eye,turn,offset,turn.inverse()*rot,fit);
+        } else {
+            self.actors.draw(p, eye, Some((arm_anchor, turn)));
+        }
         self.toon.begin(eye, t, true);
         self.weapon(
             anchor,

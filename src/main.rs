@@ -12,6 +12,8 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 #[derive(PartialEq,Clone,Copy)]
 enum Panel{Home,None,Help,Name,Connect,Lan,Share,Wait,Pause,Chat,Inventory,Players}
 struct Client{
+ local_slot:usize,
+ motion_review:bool,
  picked:Option<usize>,
  ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<net::Host>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
  controls:Input,autorun:bool,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,audio_events:Vec<audio::Cue>,just_chat:bool,server_ip:String
@@ -19,7 +21,7 @@ struct Client{
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui::image(include_bytes!("../assets/keep/stone_floor.png")));
- Self{picked:None,ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),autorun:false,full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,audio_events:Vec::with_capacity(8),just_chat:false,server_ip:String::new()}
+ Self{local_slot:0,motion_review:false,picked:None,ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),autorun:false,full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,audio_events:Vec::with_capacity(8),just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){
@@ -76,6 +78,7 @@ fn manual_movement_overrides_run_until_both_keys_are_up(){
 fn input(mut state:NonSendMut<Client>){
  let s=&mut *state;
  s.dt=if s.smoke{1./60.}else{get_frame_time().clamp(0.0001,0.1)};s.ui.resize();
+ if s.motion_review{playtest::motion_review(s);return}
  if s.playtest{playtest::drive(s);return}
  if s.dragging && (!matches!(s.panel,Panel::Help|Panel::Pause)||is_key_pressed(K::Escape)) {
      s.dragging=false;
@@ -180,8 +183,10 @@ fn simulation(mut state:NonSendMut<Client>){
  // previous plaza's movement or camera to a fresh spawn for one frame.
  if s.actual.get(s.id).is_some_and(|p|p.enemy!=s.prev_enemy || p.respawns!=s.prev_spawn) && !s.playtest {return}
  s.local_swing=(s.local_swing-s.dt).max(0.);
+ if s.local_slot!=s.controls.slot {s.local_slot=s.controls.slot;s.local_swing=0.;}
  if let Some(me)=s.actual.get(s.id) {
-     if s.controls.attack && s.local_swing<=0.11 && !me.blocking && me.charge==0. {
+     let sword=me.gear[s.controls.slot]==1 || me.enemy==0;
+     if s.controls.attack && s.local_swing<=0.11 && sword && !(me.blocking&&s.controls.hold) {
          s.local_swing=0.22
      }
  }
@@ -233,7 +238,6 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
      predicted.input=s.controls;
      predicted.walk(dt);
      next.vel=predicted.vel.lerp(p.vel,1.-(-dt*12.).exp());
-     next.attack=s.local_swing;
      predicted.pos
  }else{old.pos+(p.vel+p.kb)*dt};
  let smooth=1.-(-dt*if me{24.}else{18.}).exp();
@@ -255,6 +259,13 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
  }
  }
  if me && p.respawns==a.draw.respawns{next.yaw=s.controls.yaw;next.pitch=s.controls.pitch}
+ if me && s.net.is_some() && p.result==0 {
+     next.slot=s.controls.slot;
+     // Predict only local sword clicks. A cast is an authoritative event
+     // and must survive both slot prediction and a simultaneous launch.
+     next.attack=if next.weapon()==1||p.enemy==0{s.local_swing}
+         else if next.slot==p.slot{p.attack}else{0.};
+ }
  a.enemy=p.enemy;a.draw=next.clone();if next.result!=0 || (s.net.is_none() && s.panel==Panel::Pause){next.vel=Vec3::ZERO}
  s.visible.p.push(next)
  }
@@ -355,7 +366,7 @@ fn render(mut state:NonSendMut<Client>){
  u.duel_hud(&hud,s.visible.get(me.enemy),key);
  if s.autorun&&me.result==0{u.label("N   AUTO-RUN",640.,575.,17.,GOLD)}
  }
- if s.view!=2{u.reticle(s.visible.get(me.enemy));}
+ if s.view!=2{u.reticle(&me,s.visible.get(me.enemy));}
  if s.panel==Panel::Share&&me.invite==0&&me.result==0{s.share_panel(now);return}
  if s.until>now{u.frame(462.,121.,356.,43.,NIGHT,BLUE);u.label(&s.toast,640.,143.,22.,GOLD)}
  if me.result!=0{
@@ -450,7 +461,8 @@ fn main(){
  if args.iter().any(|v|v=="--internet-test"){net::check_internet(true);return}
  if args.iter().any(|v|v=="--online-test"){net::check_internet(false);return}
  if args.iter().any(|v|v=="--server"){let (_,keep)=net::host(net::PORT,if args.iter().any(|v|v=="--classic-kb"){Launch::Classic}else{Launch::Low}).expect("Port unavailable");let _keep=keep;loop{std::thread::park()}}
- let capture=args.iter().any(|v|v=="--capture-demo");
+ let motion_review=args.iter().any(|v|v=="--motion-review");
+ let capture=motion_review||args.iter().any(|v|v=="--capture-demo");
  let playtest=capture||args.iter().any(|v|v=="--benchmark");
  let profile_test=args.iter().any(|v|v=="--test-profile");
  let smoke=playtest||profile_test||args.iter().any(|v|v=="--smoke");
@@ -458,6 +470,7 @@ fn main(){
  let _device=if smoke{None}else{audio::open()};
  let mut app=App::new();let mut client=Client::new();client.smoke=smoke;if !smoke||profile_test{client.settings=settings::Settings::load()}
  client.playtest=playtest;
+ client.motion_review=motion_review;
  let mut exercise=playtest.then(||playtest::Run::new(capture));
  app.insert_non_send_resource(client).add_plugins(Embervale);
  let mut frame=0;
@@ -468,7 +481,7 @@ fn main(){
  if let Some(run)=&mut exercise {
      run.after_frame(&s);
      s.smoke_frame+=1;
-     if s.smoke_frame>=playtest::FRAMES{break}
+     if s.smoke_frame>=if motion_review{playtest::REVIEW_FRAMES}else{playtest::FRAMES}{break}
  }else if smoke{
  if frame<4 {get_screen_data().export_png(&format!("test-hero{frame}.png"));s.skin=(s.skin+1)%4;}
  if frame==4{get_screen_data().export_png("test-menu.png");s.solo(true)}

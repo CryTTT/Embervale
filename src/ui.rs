@@ -93,7 +93,7 @@ impl Ui {
         draw_triangle(p - a, p - b, p + a, c(col));
         draw_triangle(p - a, p + b, p + a, c(col));
     }
-    pub fn reticle(&self, rival: Option<&Hero>) {
+    pub fn reticle(&self, me:&Hero, rival: Option<&Hero>) {
         let center = vec2(screen_width(), screen_height()) * 0.5;
         let scale = self.s.clamp(0.8, 2.);
         let stroke = |v: Vec2, a: f32, b: f32, width: f32, tone: Color| {
@@ -101,9 +101,10 @@ impl Ui {
             let q = center + v * b * scale;
             draw_line(p.x, p.y, q.x, q.y, width * scale, tone);
         };
+        let inside=me.weapon()==1 && rival.is_some_and(|q|me.reaches(q));
         for v in [Vec2::X, Vec2::Y, -Vec2::X, -Vec2::Y] {
             stroke(v, 2., 10., 3.4, c(NIGHT));
-            stroke(v, 3., 9., 1.6, WHITE);
+            stroke(v, 3., 9., if inside{2.2}else{1.6}, if inside{c(0xffdb86)}else{WHITE});
         }
         if let Some(hit) = rival.and_then(|p| p.contact).filter(|h| h.age < 0.22) {
             use crate::game::Kind;

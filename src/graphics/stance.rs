@@ -222,25 +222,21 @@ impl Actor {
             let tilt = (a.stride_phase).cos() * speed;
             let neutral = grip(vec3(0.31, -0.16 + tilt * 0.041, -0.27 - tilt * 0.06));
             let guard_pos = grip(vec3(0.11, -0.006, -0.38));
-            let cross = grip(vec3(
-                0.392 - stroke.travel * 0.56,
-                0.053 + stroke.wind * 0.12 - 0.12 * stroke.travel,
-                -0.24 - stroke.force * 0.23,
-            ));
-            let wind = grip(vec3(0.37, 0.205, -0.106));
-            let target = neutral
-                .lerp(guard_pos, guard)
-                .lerp(wind, stroke.wind)
-                .lerp(cross, stroke.weight);
+            let cross = grip(stroke.pose.wrist);
+            let target = neutral.lerp(guard_pos, guard).lerp(cross, stroke.weight);
             let weight = (0.62 + guard * 0.26 - speed * 0.18) * (1. - a.air_blend * 0.43);
             self.solve_limb(
                 pose,
                 r,
                 target,
                 right_bend,
-                weight + stroke.weight.max(stroke.wind) * (0.91 - weight),
+                weight + stroke.weight * (0.96 - weight),
             );
-            let counter = grip(vec3(-0.29, -0.24, -0.21 + stroke.weight * 0.29));
+            let counter = grip(vec3(
+                -0.29 - stroke.force * 0.12,
+                -0.24 + stroke.weight * 0.13,
+                -0.21 + stroke.weight * 0.21 - stroke.pose.wrist.x * stroke.weight * 0.28,
+            ));
             self.solve_limb(
                 pose,
                 l,

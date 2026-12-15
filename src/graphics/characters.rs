@@ -72,7 +72,8 @@ impl Graphics {
         let vel = anim.smooth_vel.extend(0.).xzy();
         let dir = (root.inverse() * vel).xz().normalize_or_zero();
         let clock = t * 2.2 + (p.id % 257) as f32;
-        let swing = (PI * p.attack / 0.22).sin();
+        let cut=anim.action.cut(p,anim.init);
+        let swing = cut.weight;
         let stride = anim.stride_phase.cos() * blend * (1. - anim.air_blend);
         let rise = 0.007 * clock.sin() + 0.036 * stride * stride - p.low - anim.land_squash;
         let hip = p.pos + Y * (0.88 + rise);
@@ -161,6 +162,9 @@ impl Graphics {
             let wrist = if side > 0. && item != 0 {
                 if p.blocking {
                     pt(0.132, 0.27, -0.40)
+                } else if item == 1 {
+                    let w=vec3(0.31,-0.19,-0.29).lerp(cut.pose.wrist,cut.weight);
+                    pt(w.x,0.47+w.y,w.z)
                 } else if item == 2 && p.charge > 0. {
                     pt(0.09, 0.47, -0.58)
                 } else {
@@ -386,6 +390,7 @@ impl Graphics {
                 -0.26 + swing * 1.45
             })
             * Quat::from_rotation_x(if item == 2 { 0. } else { -0.30 - swing * 0.82 });
+        let turn=if item==1 {chest*anim.action.view().rotation()}else{turn};
         self.weapon(grip, turn, item, p.charge, 0.79);
         if item == 3 {
             self.line_to_float(grip + turn * vec3(0., 0.79, -0.087), p);

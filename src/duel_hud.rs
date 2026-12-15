@@ -65,18 +65,27 @@ impl Ui {
             } else if enemy.bot && me.result == 0 {
                 use crate::game::Kind;
                 let right = 1280. - left - 52.;
-                let readout = |hit:Option<(Kind,u16)>| match hit {
-                    Some((Kind::Rod,_))=>"Rod".to_string(),
-                    Some((Kind::Arrow,_))=>"Arrow".to_string(),
-                    Some((_,cm))=>format!("{:.2} m",cm as f32/100.),
-                    None=>"-".to_string(),
+                let readout = |hit: Option<(Kind, u16)>| match hit {
+                    Some((Kind::Rod, _)) => "Rod".to_string(),
+                    Some((Kind::Arrow, _)) => "Arrow".to_string(),
+                    Some((_, cm)) => format!("{:.2} m", cm as f32 / 100.),
+                    None => "-".to_string(),
                 };
                 if me.score.received.is_some() || enemy.score.received.is_some() {
-                    self.edge(right-195.,bottom-99.,242.,77.,0x09090a,0.76);
-                    self.label("LAST HIT    /    EYE TO TARGET",right-74.,bottom-81.,14.,0xd0b998);
-                    for (x,label,last) in [(right-133.,"You",enemy.score.received),(right-14.,"Rival",me.score.received)] {
-                        self.label(label,x,bottom-60.,15.,0xcbb896);
-                        self.label(&readout(last),x,bottom-39.,20.,CREAM);
+                    self.edge(right - 195., bottom - 99., 242., 77., 0x09090a, 0.76);
+                    self.label(
+                        "LAST HIT    /    EYE TO TARGET",
+                        right - 74.,
+                        bottom - 81.,
+                        14.,
+                        0xd0b998,
+                    );
+                    for (x, label, last) in [
+                        (right - 133., "You", enemy.score.received),
+                        (right - 14., "Rival", me.score.received),
+                    ] {
+                        self.label(label, x, bottom - 60., 15., 0xcbb896);
+                        self.label(&readout(last), x, bottom - 39., 20., CREAM);
                     }
                 }
             }
