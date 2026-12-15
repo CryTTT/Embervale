@@ -26,7 +26,7 @@ The checked-in local toolchain script is convenient in the existing workspace. F
 Set-Location -LiteralPath 'C:\Users\user\Documents\Codex\2026-12-12\m\work\native'
 . .\tools\Use-WorkspaceRust.ps1
 $env:EMBER_REQUIRE_SKINS = '1'
-.Publish-Game.ps1 -Destination ..\..\outputs -LocalProfile -Internet
+.\Publish-Game.ps1 -Destination ..\..\outputs -LocalProfile -Internet
 ```
 
 This runs the locked Rust release tests, links the Windows executable, checks LAN and internet multiplayer, captures the game screens and audio, hashes the executable, and installs it at `....outputs\Embervale.exe`. A replacement is staged and checked before an existing installed game is replaced. Keep the game closed during replacement. A normal developer install can run `cargo build --release --locked` from this directory. The binary is `target\release\embervale.exe`.

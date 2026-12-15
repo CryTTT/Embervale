@@ -6,11 +6,11 @@
 - GitHub repository `CryTTT/Embervale`; active branch `codex/embervale-polish`; releases go to `main`.
 - Packaged executable at `C:\Users\user\Documents\Codex\2026-12-12\m\outputs\Embervale.exe`. The desktop shortcut opens this file.
 - Build and release steps, the output path, and checked-in screenshots are recorded in `docs/RELEASING.md` and the root `README.md`.
-- Latest shared commits before the current pass: `9ee20bc`, with earlier saves, bridge fixes, infinite sprint toggle, and shadows below it. Check `git log` for current SHA.
+- Latest shared code commit: `62be89c` (`Release Embervale 0.5.0`), pushed to `main` and `codex/embervale-polish`. The 0.5.0 GitHub release is still pending its clean package, smoke checks and uploaded tag.
 
 ## Work in progress
 
-Current pass bumps the package to v0.5.0. It replaces the last 64 stone/oak/rope inventory caps with unlimited supply, adds a gait-driven first-person build hand, softens combat impact audio, improves Creative island and cube surfacing, and adds real gameplay screenshots and a documented manual GitHub release process. Check the worktree and package report before publishing. Do not stage the TEAM junction or unrelated reserved art.
+The v0.5.0 source commit replaces the last 64 stone/oak/rope inventory caps with unlimited supply, adds a gait-driven first-person build hand, softens combat impact audio, improves Creative island and cube surfacing, and adds gameplay screenshots and the release guide. A release is not published until its clean package passes the release checks and GitHub has tag `v0.5.0`. Do not stage the TEAM junction or unrelated reserved art.
 
 ## Explicit user goals after this release
 
@@ -42,7 +42,7 @@ See the latest `TEAM/messages/*.md` handover. Antigravity owns `src/graphics/val
 Set-Location -LiteralPath 'C:\Users\user\Documents\Codex\2026-12-12\m\work\native'
 . .\tools\Use-WorkspaceRust.ps1
 $env:EMBER_REQUIRE_SKINS = '1'
-.Publish-Game.ps1 -Destination ..\..\outputs -LocalProfile -Internet
+.\Publish-Game.ps1 -Destination ..\..\outputs -LocalProfile -Internet
 ```
 
 Read `docs/RELEASING.md` before creating a tag. It documents `tools/package_windows.py`, the upload script in the parent checkout, the staging folder and exact release URLs.
