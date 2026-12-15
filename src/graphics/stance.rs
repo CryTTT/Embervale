@@ -198,7 +198,7 @@ impl Actor {
 
     pub(super) fn arms(&self, pose: &mut Skeleton, a: &AnimState, p: &Hero) {
         let item = equipment(p);
-        if item == 0 {
+        if item == 0 && a.build.is_none() {
             return;
         }
         let l = self.joint("LeftHand");
@@ -211,7 +211,15 @@ impl Actor {
         let grip = |delta: Vec3| shoulder + aim * delta;
         let right_bend = vec3(0.76, -1., 0.34);
         let left_bend = vec3(-0.68, -1., 0.37);
-        if item == 2 {
+        if let Some((_, push)) = a.build {
+            let reach = vec3(
+                0.34 - 0.08 * push,
+                -0.21 + 0.036 * speed * a.stride_phase.cos() + 0.09 * push,
+                -0.32 - 0.19 * push,
+            );
+            let target = shoulder + I.slerp(aim, 0.25 + 0.5 * push) * reach;
+            self.solve_limb(pose, r, target, right_bend, 0.94);
+        } else if item == 2 {
             let hold = a.action.aim;
             let extend = grip(vec3(-0.09, 0.122, -0.55));
             let low = grip(vec3(-0.38, -0.32, -0.25));

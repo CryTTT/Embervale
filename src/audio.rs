@@ -3,7 +3,7 @@ mod mixer;
 use crate::game::{forward, Hero, Kind, World};
 pub use mixer::{open, play, probe, Cue};
 use std::f32::consts::TAU;
-const EFFECTS: usize = 14;
+const EFFECTS: usize = 18;
 const RATE: u32 = 44100;
 const VARIANTS: usize = 4;
 fn wav(pcm: &[i16], channels: u32) -> Vec<u8> {
@@ -28,9 +28,11 @@ fn wav(pcm: &[i16], channels: u32) -> Vec<u8> {
     out
 }
 fn sample(id: usize, variant: usize) -> Vec<i16> {
-    let secs = [
+    let durations: [f32; EFFECTS] = [
         0.10, 0.14, 0.155, 0.16, 0.12, 0.42, 0.32, 0.18, 0.16, 0.145, 0.225, 0.195, 0.195, 0.25,
-    ][id];
+        0.16, 0.155, 0.185, 0.19,
+    ];
+    let secs = durations[id];
     let n = (secs * RATE as f32) as usize;
     let mut seed = 73737u32 + variant as u32 * 977 + id as u32;
     let pitch = [1., 0.938, 1.045, 0.976][variant];
@@ -101,6 +103,31 @@ fn sample(id: usize, variant: usize) -> Vec<i16> {
                         + 0.19 * rustle * (-23. * x).exp()
                         + grit * (0.32 * bass + 0.12 * rustle)
                 }
+                // Stone clack, hollow timber knock and a muted rope lashing.
+                14 => {
+                    0.22 * ring(122., 41.)
+                        + 0.09 * ring(438., 42.)
+                        + 0.066 * ring(936., 68.)
+                        + (0.84 * rustle + bass) * (-59. * x).exp()
+                }
+                15 => {
+                    0.24 * ring(164., 35.)
+                        + 0.125 * ring(362., 46.)
+                        + 0.07 * ring(688., 61.)
+                        + 0.6 * rustle * (-81. * x).exp()
+                }
+                16 => {
+                    0.16 * ring(131., 38.)
+                        + 0.075 * ring(315., 52.)
+                        + 0.64 * bass * (-32. * x).exp()
+                        + 0.14 * rustle * (-17. * x).exp()
+                }
+                17 => {
+                    let crunch = (-40. * x).exp()
+                        + 0.55 * (-95. * (x - 0.04).abs()).exp()
+                        + 0.27 * (-58. * (x - 0.091).abs()).exp();
+                    0.16 * ring(97., 43.) + (rustle * 0.66 + bass * 1.06) * crunch
+                }
                 _ => 0.08 * ring(495., 50.) + 0.06 * ring(743., 60.),
             };
             (v.tanh() * transient * 17200.) as i16
@@ -125,6 +152,14 @@ pub fn preview(events: &[(u32, Cue)], frames: u32) {
 
 pub fn cue(id: usize) {
     play(Cue::new(id));
+}
+pub fn build_edit(kind: u8, removed: bool) -> Cue {
+    let id = if removed {
+        17
+    } else {
+        14 + usize::from(kind.min(2))
+    };
+    Cue::spatial(id, 0., 0.72)
 }
 fn footsteps(p: &Hero, prev: &Hero, pan: f32, volume: f32, events: &mut Vec<Cue>) {
     let on_ground = p.pos.y <= p.floor_height() + 0.002 && p.vel.y.abs() < 0.1;

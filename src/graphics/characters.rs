@@ -77,13 +77,7 @@ impl Graphics {
         let stride = anim.stride_phase.cos() * blend * (1. - anim.air_blend);
         let rise = 0.007 * clock.sin() + 0.036 * stride * stride - p.low - anim.land_squash;
         let hip = p.pos + Y * (0.88 + rise);
-        let item = if p.course.is_some() {
-            0
-        } else if p.enemy == 0 && p.id != 0 {
-            1
-        } else {
-            p.weapon()
-        };
+        let item = equipment(p);
         let pose = motion::pose(p, anim, t, blend, run, item);
         let tilt = pose.map_or(I, |bones| {
             Quat::from_rotation_arc(Y, bones[0]).slerp(I, 0.5)
@@ -159,7 +153,10 @@ impl Graphics {
             );
             let shoulder = pt(side * 0.195, 0.479, 0.);
             let arm = side * stride;
-            let wrist = if side > 0. && item != 0 {
+            let wrist = if side > 0. && anim.build.is_some() {
+                let push = anim.build.unwrap().1;
+                pt(0.33 - 0.08*push,0.27 + 0.09*push,-0.32 - 0.18*push)
+            } else if side > 0. && item != 0 {
                 if p.blocking {
                     pt(0.132, 0.27, -0.40)
                 } else if item == 1 {
@@ -189,7 +186,7 @@ impl Graphics {
                     let upper = root * bones[index];
                     let lower = root * bones[index + 1];
                     // Retain the authored grip for equipped tools and blend into the cut.
-                    let weight = if side < 0. || item == 0 {
+                    let weight = if side < 0. || (item == 0 && anim.build.is_none()) {
                         0.94
                     } else if item == 1 {
                         0.31 + 0.36 * swing
@@ -391,7 +388,11 @@ impl Graphics {
             })
             * Quat::from_rotation_x(if item == 2 { 0. } else { -0.30 - swing * 0.82 });
         let turn=if item==1 {chest*anim.action.view().rotation()}else{turn};
-        self.weapon(grip, turn, item, p.charge, 0.79);
+        if let Some((kind,push)) = anim.build {
+            crate::build::Sandbox::carry(self,grip,p.yaw,kind,push);
+        } else {
+            self.weapon(grip, turn, item, p.charge, 0.79);
+        }
         if item == 3 {
             self.line_to_float(grip + turn * vec3(0., 0.79, -0.087), p);
         }

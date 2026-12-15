@@ -85,8 +85,19 @@ const SHADOW_RING:[(f32,f32);12]=[
  (-0.5,0.8660254),(-0.8660254,0.5),(-1.0,0.0),(-0.8660254,-0.5),
  (-0.5,-0.8660254),(0.0,-1.0),(0.5,-0.8660254),(0.8660254,-0.5),
 ];
+// Keep the first-person pose, full actor and shadow on the same equipment.
+fn equipment(p: &Hero) -> u8 {
+    if p.course.is_some() || p.build_mode {
+        0
+    } else if p.enemy == 0 && p.id != 0 {
+        1
+    } else {
+        p.weapon()
+    }
+}
 #[derive(Clone,Copy,Default)]
 struct AnimState{
+ build:Option<(u8,f32)>,
  action:action::Action,
  prev_pos:Vec3,
  hit_direction:Vec3,
@@ -521,6 +532,7 @@ impl Graphics{
   let mut local=p.clone();
   local.pos.y-=p.floor_height();
   anim.step(&local,dt);
+  anim.build=building.map(|s|(s.selected,s.hand_motion()));
   #[cfg(skinned)] self.cast_actor(p,&anim,time);
   #[cfg(not(skinned))] self.hero(p,&anim,time,p.id==me.id);
   self.anims.insert(p.id,anim);
@@ -588,7 +600,7 @@ impl Graphics{
  // opponents no longer cut through the blade when the camera moves.
  let first=self.active_batches-1;
  let start=self.batches[first].vertices.len();
- let item=if me.course.is_some()||building.is_some(){0}else if me.enemy==0 {1}else{me.weapon()};
+ let item=equipment(me);
  #[cfg(not(skinned))]
  let (anchor,r)={
  let skin=me.skin.min(3);

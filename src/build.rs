@@ -236,35 +236,38 @@ impl Sandbox {
         }
         Ok(b)
     }
-    fn apply(&mut self, hero: &mut Hero, hit: Option<Hit>, action: Action) {
+    fn apply(&mut self, hero: &mut Hero, hit: Option<Hit>, action: Action) -> Option<u8> {
         let Some(hit) = hit else {
             self.notice("Aim at a nearby surface");
-            return;
+            return None;
         };
-        match action {
+        let kind = match action {
             Action::Place => {
                 let b = match self.candidate(hero.pos, hit) {
                     Ok(b) => b,
                     Err(reason) => {
                         self.notice(reason);
-                        return;
+                        return None;
                     }
                 };
                 self.stock[b.kind as usize] -= 1;
                 self.blocks.push(b);
+                b.kind
             }
             Action::Break => {
                 let Some(i) = hit.placed else {
                     self.notice("Only placed blocks can be removed");
-                    return;
+                    return None;
                 };
                 let b = self.blocks.remove(i);
                 self.stock[b.kind as usize] += 1;
+                b.kind
             }
-        }
+        };
         hero.build_decks = self.decks();
         self.notice_until = 0.;
         self.stroke = REPEAT;
+        Some(kind)
     }
     pub fn select(&mut self, keys: &[KeyCode]) {
         let wheel = mouse_wheel().1;
@@ -311,7 +314,7 @@ impl Sandbox {
             if let Some(h) = self.hit(hero) {
                 if let Ok(b) = self.candidate(hero.pos, h) {
                     assert_eq!(b.cell, ivec3(-11 + self.blocks.len() as i32, 4, 0));
-                    self.apply(hero, Some(h), Action::Place);
+                    self.apply(hero, Some(h), Action::Place).unwrap();
                     cooldown = REPEAT;
                 }
             }
@@ -328,7 +331,7 @@ impl Sandbox {
         }
         self.stroke = 0.;
     }
-    pub fn input(&mut self, hero: &mut Hero, eye: Vec3, c: Input) {
+    pub fn input(&mut self, hero: &mut Hero, eye: Vec3, c: Input) -> Option<crate::audio::Cue> {
         // Only a fresh press can start a hold, so clicking a menu button
         // never destroys a block when the pointer is recaptured.
         let button = |action| match action {
@@ -358,10 +361,12 @@ impl Sandbox {
                     Action::Break => h.placed.is_some(),
                 })
             {
-                return;
+                return None;
             }
-            self.apply(hero, hit, action);
+            let kind = self.apply(hero, hit, action)?;
+            return Some(crate::audio::build_edit(kind, action == Action::Break));
         }
+        None
     }
     fn outline(g: &mut crate::graphics::Graphics, deck: Deck, thickness: f32, colour: u32) {
         let half = deck.size() * 0.5 + Vec3::splat(0.005);
@@ -462,6 +467,17 @@ impl Sandbox {
     }
     pub fn hand_motion(&self) -> f32 {
         (self.stroke / REPEAT * std::f32::consts::PI).sin()
+    }
+    pub fn carry(g: &mut crate::graphics::Graphics, grip: Vec3, yaw: f32, kind: u8, push: f32) {
+        let rotation =
+            Quat::from_rotation_y(-yaw + 0.28) * Quat::from_rotation_x(0.08 - 0.36 * push);
+        Self::piece(
+            g,
+            grip + rotation * vec3(-0.02, 0.127, -0.043),
+            rotation,
+            0.232,
+            kind,
+        );
     }
     pub fn held(&self, g: &mut crate::graphics::Graphics, anchor: Vec3, rotation: Quat) {
         Self::piece(

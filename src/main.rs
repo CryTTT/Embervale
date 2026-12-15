@@ -218,7 +218,9 @@ fn input(mut state:NonSendMut<Client>){
              // Start the ray at the same sub-tick eye that drew the last preview.
              let eye=s.visible.get(s.id).filter(|v|v.build_mode && v.pos.distance(h.pos)<0.15)
                  .map_or_else(||h.eye(),Hero::eye);
-             s.sandbox.input(h,eye,*c);
+             if let Some(effect)=s.sandbox.input(h,eye,*c){
+                 if !s.silent{audio::play(effect)}
+             }
          }
      } else {s.sandbox.cancel_action();}
  }

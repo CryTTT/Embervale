@@ -72,13 +72,7 @@ impl Action {
         self.cancel = None;
     }
     pub fn advance(&mut self, p: &Hero, dt: f32, velocity: Vec2) {
-        let item = if p.course.is_some() {
-            0
-        } else if p.enemy == 0 && p.id != 0 {
-            1
-        } else {
-            p.weapon()
-        };
+        let item = equipment(p);
         let changed = self.item.is_some_and(|old| old != item);
         let start = if changed {
             p.attack > 0.145

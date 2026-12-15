@@ -118,16 +118,6 @@ fn sample(clip: &Clip, track: Option<usize>, t: f32, looped: bool) -> Quat {
         .normalize()
 }
 
-fn equipment(p: &Hero) -> u8 {
-    if p.course.is_some() {
-        0
-    } else if p.enemy == 0 && p.id != 0 {
-        1
-    } else {
-        p.weapon()
-    }
-}
-
 impl Actors {
     pub(super) fn new() -> Self {
         let clips: Vec<Clip> =
@@ -549,6 +539,10 @@ impl Graphics {
         self.equipped(p, a, at);
     }
     fn equipped(&mut self, p: &Hero, a: &AnimState, at: Vec3) {
+        if let Some((kind, push)) = a.build {
+            crate::build::Sandbox::carry(self, at, p.yaw, kind, push);
+            return;
+        }
         let item = equipment(p);
         let stroke = a.action.cut(p, a.init);
         let grip = Quat::from_rotation_y(-p.yaw);
