@@ -152,7 +152,7 @@ fn footsteps(p: &Hero, prev: &Hero, pan: f32, volume: f32, events: &mut Vec<Cue>
         events.push(Cue::spatial(3, pan, volume));
     }
     if p.attack > prev.attack + 0.01 {
-        events.push(Cue::spatial(1, pan, 0.57 * volume));
+        events.push(Cue::spatial(1, pan, 0.05 * volume));
     }
 }
 
