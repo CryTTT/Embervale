@@ -530,7 +530,7 @@ impl Graphics{
  // Frame the character at a consistent size across vertical fields of view.
  let distance=(3.45*34f32.to_radians().tan()/(cam.fovy*0.5).tan()).clamp(1.7,5.2);
  let mut arm=f*back*distance+Y*0.68+right*0.72;
- if me.course.is_none(){
+ if building.is_none()&&me.course.is_none(){
    let limit=ARENA_LIMIT+0.35;
    for j in [0,2]{if (eye[j]+arm[j]).abs()>limit{arm*=((limit*arm[j].signum()-eye[j])/arm[j]).clamp(0.07,1.)}}
  }

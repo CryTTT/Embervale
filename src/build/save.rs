@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 const FORMAT: u8 = 1;
 const MAX_FILE: u64 = 4 * 1024 * 1024;
-const MAX_BLOCKS: usize = 44 * 44 * 17;
+const MAX_BLOCKS: usize = 100_000;
 const MAX_EDITS: usize = 64;
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -79,9 +79,7 @@ impl Sandbox {
         let mut occupied = HashSet::with_capacity(snapshot.blocks.len());
         for block in snapshot.blocks {
             let cell = block.cell;
-            if !(-LIMIT..LIMIT).contains(&cell.x)
-                || !(-LIMIT..LIMIT).contains(&cell.z)
-                || !(MEADOW as i32..HEIGHT).contains(&cell.y)
+            if !super::valid_cell(cell)
                 || block.kind as usize >= MATERIALS.len()
                 || !occupied.insert(cell)
             {

@@ -7,13 +7,69 @@ use crate::{
 use macroquad::prelude::*;
 
 pub const MEADOW: f32 = 1.;
+pub const WORLD_RADIUS: f32 = 143.;
 const ISLAND_TOP: f32 = 5.;
 const STOCK: [u32; 3] = [u32::MAX; 3];
 const MATERIALS: [&str; 3] = ["Stone", "Oak", "Rope"];
 const BUILD_REACH: f32 = 5.;
 const REPEAT: f32 = 0.2;
-const LIMIT: i32 = 22;
-const HEIGHT: i32 = 18;
+const LIMIT: i32 = 144;
+const HEIGHT: i32 = 48;
+
+fn ramp(x: f32, start: f32, end: f32) -> f32 {
+    let s = ((x - start) / (end - start)).clamp(0., 1.);
+    s * s * (3. - 2. * s)
+}
+
+/// Shared Creative ground profile for movement, construction and the valley renderer.
+/// The visible terrain must call this same function to keep the walk surface aligned.
+pub fn terrain_height(xz: Vec2) -> f32 {
+    let r = xz.length();
+    if r <= 32. {
+        return MEADOW;
+    }
+    let a = xz.x.atan2(xz.y);
+    let ridge = (0.56 + 0.44 * (3. * a + 0.4).sin())
+        * (0.5 + 0.5 * (0.052 * r + 2.2 * a.cos()).sin());
+    let land = (0.32 + (r - 26.) * 0.08).clamp(0., 4.7);
+    let apron = ramp((r - 29.) / 9., 0., 1.) * ramp((128. - r) / 30., 0., 1.);
+    let raw = land
+        + apron
+            * (2.9
+                + 6.4 * ridge
+                + 2.2 * (r * 0.108 + 1.7 * a.sin()).sin()
+                + 1.1 * (r * 0.264 - 4.7 * a.cos()).sin());
+    let y = (raw - 11. * (-((xz.x / 18.).powi(2) + ((xz.y + 70.) / 31.).powi(2)) * 1.5).exp())
+        .max(0.22);
+    let spur = (a * 13. + r * 0.074).sin() * 2.2
+        + (a * 29. - r * 0.19).cos() * 1.4
+        + (a * 5. + 0.9).sin() * 4.8;
+    let crest = ramp(r, 87., 128.)
+        * (13.5 + spur + 4. * ridge)
+        * (1. - 0.67 * ramp(-a.cos(), 0.62, 1.));
+    MEADOW + (y - MEADOW) * ramp(r, 32., 41.) + crest
+}
+
+fn terrain_block_base(cell: IVec2) -> i32 {
+    let x = cell.x as f32;
+    let z = cell.y as f32;
+    [vec2(0.03, 0.03), vec2(0.97, 0.03), vec2(0.03, 0.97), vec2(0.97, 0.97), vec2(0.5, 0.5)]
+        .into_iter()
+        .map(|offset| terrain_height(vec2(x, z) + offset))
+        .fold(MEADOW, f32::max)
+        .ceil() as i32
+}
+
+fn in_build_bounds(cell: IVec3) -> bool {
+    (-LIMIT..LIMIT).contains(&cell.x)
+        && (-LIMIT..LIMIT).contains(&cell.z)
+        && vec2(cell.x as f32 + 0.5, cell.z as f32 + 0.5).length() <= WORLD_RADIUS - 0.5
+        && (MEADOW as i32..HEIGHT).contains(&cell.y)
+}
+
+fn valid_cell(cell: IVec3) -> bool {
+    in_build_bounds(cell) && cell.y >= terrain_block_base(ivec2(cell.x, cell.z))
+}
 
 fn islands() -> [Deck; 3] {
     [-15., 0., 15.].map(|x| Deck::new(vec3(x, ISLAND_TOP, 0.), vec3(8., ISLAND_TOP - MEADOW, 8.)))
@@ -133,10 +189,6 @@ impl Sandbox {
         };
         self.cancel_action();
     }
-    fn counts(&self) -> [u32; 3] {
-        self.stock
-    }
-
     fn ray_box(origin: Vec3, dir: Vec3, bounds: Deck) -> Option<(f32, Vec3)> {
         let mut near = f32::NEG_INFINITY;
         let mut far = f32::INFINITY;
@@ -162,6 +214,52 @@ impl Sandbox {
         }
         (near >= 0. && far > 0.).then_some((near, face))
     }
+    fn terrain_hit(&self, eye: Vec3, dir: Vec3) -> Option<(f32, Hit)> {
+        let gap = |t: f32| {
+            let p = eye + dir * t;
+            (p.y - terrain_height(p.xz()), p)
+        };
+        let (mut prev, _) = gap(0.);
+        let slices = 32;
+        for i in 1..=slices {
+            let far = BUILD_REACH * i as f32 / slices as f32;
+            let (next, _) = gap(far);
+            if prev > 0. && next <= 0. {
+                let (mut near, mut far) = (BUILD_REACH * (i - 1) as f32 / slices as f32, far);
+                for _ in 0..9 {
+                    let mid = (near + far) * 0.5;
+                    if gap(mid).0 > 0. {
+                        near = mid;
+                    } else {
+                        far = mid;
+                    }
+                }
+                let t = (near + far) * 0.5;
+                let (_, at) = gap(t);
+                if at.xz().length() > WORLD_RADIUS {
+                    return None;
+                }
+                let cell = ivec2(at.x.floor() as i32, at.z.floor() as i32);
+                let top = terrain_block_base(cell);
+                let min = vec3(cell.x as f32, top as f32 - 1., cell.y as f32);
+                return Some((
+                    t,
+                    Hit {
+                        at,
+                        face: Vec3::Y,
+                        surface: Deck {
+                            min,
+                            max: min + Vec3::ONE,
+                        },
+                        placed: None,
+                    },
+                ));
+            }
+            prev = next;
+        }
+        None
+    }
+
     fn ray(&self, eye: Vec3, dir: Vec3) -> Option<Hit> {
         std::iter::once(meadow())
             .chain(islands())
@@ -184,6 +282,7 @@ impl Sandbox {
                     },
                 ))
             })
+            .chain(self.terrain_hit(eye, dir))
             .min_by(|a, b| {
                 a.0.total_cmp(&b.0)
                     .then_with(|| b.1.placed.is_some().cmp(&a.1.placed.is_some()))
@@ -217,11 +316,11 @@ impl Sandbox {
     }
     fn available(&self, block: Block) -> Result<(), &'static str> {
         let cell = block.cell;
-        if !(-LIMIT..LIMIT).contains(&cell.x)
-            || !(-LIMIT..LIMIT).contains(&cell.z)
-            || !(MEADOW as i32..HEIGHT).contains(&cell.y)
-        {
+        if !in_build_bounds(cell) {
             return Err("Outside the build area");
+        }
+        if cell.y < terrain_block_base(ivec2(cell.x, cell.z)) {
+            return Err("The terrain blocks this space");
         }
         let p = block.deck().center();
         if islands()
@@ -576,7 +675,7 @@ impl Sandbox {
         let hint = if self.notice_until > 0. {
             &self.notice
         } else if hero.pos.y < ISLAND_TOP - 0.1 {
-            "Build from the ground or press C to return"
+            "Free-roam valley    /    C returns to the island"
         } else if hero.input.shift
             && self.hit(hero).is_some_and(|h| {
                 h.face.y == 0.
@@ -618,7 +717,6 @@ mod tests {
         assert!(b.blocks.is_empty());
         assert_eq!(b.stock, STOCK);
         assert_eq!(b.decks().len(), islands().len() + 1);
-        assert_eq!(b.counts(), STOCK);
     }
     #[test]
     fn build_action_notices_expire_without_needing_a_graphics_context() {

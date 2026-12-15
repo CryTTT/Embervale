@@ -91,6 +91,25 @@ impl Hero{
  Self{id,name,skin:skin%3,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),windup:0.,brain:None,jump_pending:false,buffer_jump:0.,trail_best:0,build_mode:false,build_decks:Vec::new(),airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
+ fn limit_build_radius(&mut self) {
+     let radial = self.pos.xz();
+     let distance = radial.length();
+     let limit = crate::build::WORLD_RADIUS - PLAYER_HALF_WIDTH;
+     if distance <= limit {
+         return;
+     }
+     let normal = radial / distance.max(1e-6);
+     let clipped = normal * limit;
+     self.pos.x = clipped.x;
+     self.pos.z = clipped.y;
+     for vector in [&mut self.vel, &mut self.kb] {
+         let outward = vector.x * normal.x + vector.z * normal.y;
+         if outward > 0. {
+             vector.x -= normal.x * outward;
+             vector.z -= normal.y * outward;
+         }
+     }
+ }
  // The crouch animation lowers the hips more than the eyes. It doesn't
  // shrink the classic standing selection box.
  pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low/3.)}
@@ -98,7 +117,10 @@ impl Hero{
  pub fn walk(&mut self,dt:f32){
  let c=self.input;self.yaw=c.yaw;self.pitch=c.pitch;
  let grounded=if self.course.is_some(){self.on_course_ground(self.course.unwrap())}
- else if self.build_mode {self.pos.y<=0.001 || self.build_decks.iter().any(|d|d.supports(self.pos))}
+ else if self.build_mode {
+     self.pos.y<=crate::build::terrain_height(self.pos.xz())+0.001
+         || self.build_decks.iter().any(|d|d.supports(self.pos))
+ }
  else {self.pos.y<=0.001};
  // Holding the physical sprint key requests sprint again on the next
  // 20 Hz tick. Double-forward is a single edge, consumed even on a miss.
@@ -196,12 +218,22 @@ impl Hero{
      self.kb*=(-dt*(if grounded && self.vel.y<=0.{12.1}else{2.55})).exp();
  }
  if let Some(i)=self.course{self.land_on_course(before,i)}else if self.build_mode{
-     let step=crate::platforms::sweep(before,self.pos,&self.build_decks,self.input.shift);
+     let on_meadow=self.build_decks.first().is_some_and(|d|d.supports(before));
+     let step=crate::platforms::sweep(before,self.pos,&self.build_decks,self.input.shift&&!on_meadow);
      self.pos=step.pos;
      for axis in 0..3{if step.contact[axis]{self.vel[axis]=0.;self.kb[axis]=0.;}}
      if step.contact[1]||step.floor.is_some(){self.vel.y=0.;self.fall_step=0.;self.takeoff=0.;}
-     if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.;self.impact_time=0.;self.fall_step=0.;self.impact_ground=false;}
-     self.pos.x=self.pos.x.clamp(-ARENA_LIMIT,ARENA_LIMIT);self.pos.z=self.pos.z.clamp(-ARENA_LIMIT,ARENA_LIMIT);
+     self.limit_build_radius();
+     let floor=self.floor_height();
+     if self.pos.y<=floor+0.001 {
+         self.pos.y=floor;
+         self.vel.y=0.;
+         self.kb.y=0.;
+         self.impact_time=0.;
+         self.impact_ground=false;
+         self.fall_step=0.;
+         self.takeoff=0.;
+     }
  }else{
  if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.;self.impact_time=0.;self.fall_step=0.;self.impact_ground=false;}
  self.pos.x=self.pos.x.clamp(-ARENA_LIMIT,ARENA_LIMIT);self.pos.z=self.pos.z.clamp(-ARENA_LIMIT,ARENA_LIMIT);

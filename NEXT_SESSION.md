@@ -7,8 +7,9 @@
 - Packaged executable at `C:\Users\user\Documents\Codex\2026-12-12\m\outputs\Embervale.exe`. The desktop shortcut opens this file.
 - Build and release steps, the output path, and checked-in screenshots are recorded in `docs/RELEASING.md` and the root `README.md`.
 - Published release: [`v0.5.0`](https://github.com/CryTTT/Embervale/releases/tag/v0.5.0), tagged at tested source commit `aae0449887268527892c2e0d31568dad0f6114cf` on `main` and `codex/embervale-polish`.
+- The current development branch is version `0.6.0`; its valley and terrain changes are pushed to GitHub source but have not been packaged or released.
 - Release ZIP: `C:\Users\user\Documents\Codex\2026-12-12\m\release-staging\Embervale-Windows-x64.zip`. Its SHA-256 is `1a21dbc24dca05ed3e43a20e7201b6058d76c70df3bddca3a456babd6977595d`.
-- Latest handover messages are in `C:\Users\user\Documents\Codex\2026-12-12\m\work\Embervale-Team\messages`. Antigravity acknowledged the environment handoff from `9ee20bc`; it still needs to sync from the published release baseline before continuing its valley branch.
+- Latest handover messages are in `C:\Users\user\Documents\Codex\2026-12-12\m\work\Embervale-Team\messages`. Antigravity last acknowledged the handoff from `9ee20bc`; sync its in-progress valley branch from the latest `origin/main` before integrating. Read the newest mailbox note for current shared terrain API details.
 
 ## Work in progress
 
@@ -16,7 +17,7 @@ The published v0.5.0 includes unlimited stone/oak/rope, gait-driven first-person
 
 ## Incomplete user goals for the next update
 
-The user wants Creative Build to become a large open world that can be explored well past the current three islands. This is not complete yet. The current build scene has a square 44 m meadow and movement clamps inherited from the duel arena. Hills and pines are rendered beyond the walkable square. Future work needs continuous terrain collision, removal of the arena movement clamp for Creative only, saved chunks or another open-world save model, and interactive objects such as trees, water or shoreline activities. Coordinate terrain art changes with Antigravity and reuse one deterministic height function for both rendering and player collision. Preserve duel and Sky Trail bounds.
+The user wants Creative Build to become an expansive open world. The v0.5.0 release has a 44 m spawn meadow, but its generated valley is visible to a radius of 144 m. The current development branch adds a shared terrain height function, hillside movement and placement, and Creative-only removal of the duel arena clamp. These changes are not part of the release yet. The world is still bounded at the rendered ridge, trees do not have trunk collision or chopping, and the lake has no swimming interaction. Continue terrain expansion toward 512 m with Antigravity and keep its valley renderer on the shared height API. Preserve duel and Sky Trail bounds.
 
 The held block now moves with the first-person build hand, but get the user to check the feel in a live run. Combat audio is still procedural and was only softened. The user asked about original sound assets. Adobe Firefly, ElevenLabs, Pixabay and Freesound options were shared in chat; wait for WAVs or create original effects and record each asset's license before adding them.
 
