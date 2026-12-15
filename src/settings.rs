@@ -85,6 +85,8 @@ impl View {
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
 pub struct Settings {
+    #[serde(default)]
+    pub hotbars: crate::hotbar::Layouts,
     #[serde(flatten)]
     pub custom: View,
     pub launch: Launch,
@@ -100,6 +102,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            hotbars: crate::hotbar::Layouts::default(),
             custom: View::default(),
             launch: Launch::Low,
             difficulty: Difficulty::default(),

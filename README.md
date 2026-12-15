@@ -32,7 +32,7 @@ Open **Controls** or press **Esc**. Drag sensitivity from 0% to 200%, or use min
 
 ### Duel practice
 
-Classic uses **1** for the sword, **2** for the bow and **3** for the fishing rod. A rod contact interrupts movement without dealing damage. In the other modes the primary item is in slot **1**. New profiles start on **Duelist**. Press **Esc** during a practice match to change difficulty without losing progress. The bot has the same health, damage and movement rules as you. Each swing must pass the normal aiming test and a shorter horizontal distance limit, measured between the two players at impact.
+Classic starts with **1** for the sword, **2** for the fishing rod and **3** for the bow. Press **E** in the lobby or a duel. Drag items, click two slots, or hover over an item and press a number to move it. Press **E** to close. Each mode remembers your order on this computer. The wheel cycles through occupied slots. A rod contact interrupts movement without dealing damage. In the other modes the primary item is in slot **1**. New profiles start on **Duelist**. Press **Esc** during a practice match to change difficulty without losing progress. The bot has the same health, damage and movement rules as you. Each swing must pass the normal aiming test and a shorter horizontal distance limit, measured between the two players at impact.
 
 | Practice level | Sword distance limit | Windup before contact |
 | --- | ---: | ---: |

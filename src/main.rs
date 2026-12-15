@@ -1,4 +1,5 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
+mod hotbar;
 mod online;mod brand;mod aim;mod playtest;mod settings;mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
 use macroquad::prelude::*;
 use macroquad::camera::Camera;
@@ -11,13 +12,14 @@ const KEYS:[K;9]=[K::Key1,K::Key2,K::Key3,K::Key4,K::Key5,K::Key6,K::Key7,K::Key
 #[derive(PartialEq,Clone,Copy)]
 enum Panel{Home,None,Help,Name,Connect,Lan,Share,Wait,Pause,Chat,Inventory,Players}
 struct Client{
+ picked:Option<usize>,
  ui:Ui,gfx:Graphics,horizon:horizon::Horizon,actual:World,visible:World,id:u32,net:Option<net::Link>,host:Option<net::Host>,panel:Panel,mode:usize,view:u8,name:String,skin:usize,addr:String,buf:String,error:String,toast:String,until:f64,
  controls:Input,autorun:bool,full:bool,grab:bool,mouse:aim::Mouse,quit:bool,acc:f32,dt:f32,next_send:f64,prev_enemy:u32,prev_spawn:u32,last_w:f64,fov:f32,smoke:bool,playtest:bool,smoke_frame:u32,settings:settings::Settings,dragging:bool,local_swing:f32,silent:bool,audio_events:Vec<audio::Cue>,just_chat:bool,server_ip:String
 }
 impl Client{
  fn new()->Self{
  let ui=Ui::new();let gfx=Graphics::new(ui::image(include_bytes!("../assets/keep/stone_floor.png")));
- Self{ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),autorun:false,full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,audio_events:Vec::with_capacity(8),just_chat:false,server_ip:String::new()}
+ Self{picked:None,ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),autorun:false,full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,audio_events:Vec::with_capacity(8),just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
  fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{link.send(cmd);}else{self.actual.act(self.id,cmd)}}
@@ -111,7 +113,7 @@ fn input(mut state:NonSendMut<Client>){
  }
  if s.panel==Panel::None&&me.invite==0&&me.result==0{
  if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
- else if is_key_pressed(K::E){s.panel=Panel::Inventory}
+ else if is_key_pressed(K::E){s.picked=None;s.panel=Panel::Inventory}
  else if me.enemy==0&&s.hosting_room()&&is_key_pressed(K::I){s.panel=Panel::Share;s.until=0.}
  else if me.enemy==0&&is_key_pressed(K::P){s.panel=Panel::Players}
  else if me.enemy==0&&is_key_pressed(K::F){
@@ -160,8 +162,10 @@ fn input(mut state:NonSendMut<Client>){
  c.sprint=is_key_down(K::LeftControl)||(view.sprint_j&&is_key_down(K::J))||(s.autorun&&c.z>0.8);c.shift=is_key_down(K::LeftShift);
  c.jump|=is_key_pressed(K::Space)||is_key_down(K::Space);c.attack|=is_mouse_button_pressed(MouseButton::Left)||(!view.sprint_j&&is_key_pressed(K::J));
  c.hold=is_mouse_button_down(MouseButton::Right)||is_key_down(K::K);c.drop|=is_key_pressed(K::Q);
- for (j,key) in KEYS.iter().enumerate(){if is_key_pressed(*key){c.slot=j}}
- let wheel=mouse_wheel().1;if wheel.abs()>0.01{c.slot=(c.slot+if wheel>0.{8}else{1})%9}
+ if me.enemy!=0 {
+ for (j,key) in KEYS.iter().enumerate(){if is_key_pressed(*key){c.slot=s.settings.hotbars.slot(me.mode,j)}}
+ let wheel=mouse_wheel().1;if wheel.abs()>0.01{c.slot=s.settings.hotbars.scroll(&me,c.slot,wheel)}
+ }
  }
 }
 fn simulation(mut state:NonSendMut<Client>){
@@ -279,7 +283,7 @@ fn render(mut state:NonSendMut<Client>){
  }
  u.text("Applies to practice and games you host. Online, the host decides.",360.,310.,16.,0xbcae98,false);
  u.rect(360.,327.,560.,1.,0x6b5946);
- let rows=[("Move and aim","WASD and mouse"),("Auto-run toggle","N / pause menu"),("Mouse sensitivity","- / +"),("Sprint / sneak",if s.settings.view().sprint_j{"J, Ctrl or double W / Shift"}else{"Ctrl or double W / Shift"}),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","3 then right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players / invite","F / P / I"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
+ let rows=[("Move and aim","WASD and mouse"),("Auto-run toggle","N / pause menu"),("Mouse sensitivity","- / +"),("Sprint / sneak",if s.settings.view().sprint_j{"J, Ctrl or double W / Shift"}else{"Ctrl or double W / Shift"}),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","Equip rod, right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players / invite","F / P / I"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
  for (i,(a,b)) in rows.iter().enumerate(){let y=344.+i as f32*18.;u.text(a,366.,y,17.,CREAM,false);u.text(b,638.,y,17.,0xd2bd9b,false)}
  if u.button("Back",530.,640.,220.,44.,true){s.home()}
  }else if before==Panel::Wait{
@@ -337,7 +341,9 @@ fn render(mut state:NonSendMut<Client>){
  u.label(if me.course.is_some(){"G   Plaza      C   Checkpoint"}else{"G   Sky Trail   /   120 jumps"},640.,50.,22.,GOLD);
  u.label(if me.course.is_some(){if s.autorun{"N   Auto-run ON      Space   Jump      Follow the arrows to gold gates"}else{"Ctrl + W   Sprint      N   Auto-run OFF      Space   Jump      Follow gold gates"}}else if s.net.is_some(){if s.autorun{"N   Auto-run ON     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}else{"N   Auto-run OFF     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}}else{if s.autorun{"WASD   Move     N   Auto-run ON     Space   Jump     V   Camera     Esc   Menu"}else{"WASD   Move     N   Auto-run OFF     Space   Jump     V   Camera     Esc   Menu"}},640.,671.,23.,CREAM);
  }else{
- u.duel_hud(&me,s.visible.get(me.enemy),s.controls.slot);
+ let mut hud=me.clone();
+ let key=s.settings.hotbars.display(&mut hud,s.controls.slot);
+ u.duel_hud(&hud,s.visible.get(me.enemy),key);
  if s.autorun&&me.result==0{u.label("N   AUTO-RUN",640.,575.,17.,GOLD)}
  }
  if s.view!=2{u.reticle(s.visible.get(me.enemy));}
@@ -399,10 +405,8 @@ fn render(mut state:NonSendMut<Client>){
  else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,536.,388.,46.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
  else if u.button(if s.hosting_room(){"Close room and leave"}else if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,588.,388.,46.,false){s.home()}
  }else if s.panel==Panel::Inventory{
- u.fade();u.frame(340.,215.,600.,285.,NIGHT,GOLD);u.label("Equipment",640.,268.,46.,GOLD);
- for i in 0..9{let x=375.+i as f32*59.;if u.button(&(i+1).to_string(),x,345.,53.,43.,false){s.controls.slot=i;s.panel=Panel::None}
- if me.gear[i]!=0{u.icon(match me.gear[i]{1=>2,3=>3,_=>1},x+26.,318.,42.)}}
- if u.button("Close",530.,420.,220.,45.,true){s.panel=Panel::None}
+ s.equipment_panel(&me);
+ return
  }else if s.panel==Panel::Players||is_key_down(K::Tab){
  u.fade();u.frame(342.,42.,596.,636.,NIGHT,GOLD);u.label("Players",640.,90.,43.,GOLD);
  u.label(&format!("{}    /    {} connected",MODES[s.mode],s.actual.p.len()),640.,134.,17.,CREAM);
@@ -460,6 +464,8 @@ fn main(){
  if frame<4 {get_screen_data().export_png(&format!("test-hero{frame}.png"));s.skin=(s.skin+1)%4;}
  if frame==4{get_screen_data().export_png("test-menu.png");s.solo(true)}
  if frame==6{assert_eq!(s.view,0);get_screen_data().export_png("test-first.png");s.view=1;}
+ if frame==9{s.panel=Panel::Inventory}
+ if frame==10{get_screen_data().export_png("test-equipment.png");s.panel=Panel::None}
  if frame==20{
      let p=s.visible.get(s.id).unwrap();
      assert!(p.running && p.pos.z<5.7 && p.gait>1.);
