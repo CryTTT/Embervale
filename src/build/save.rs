@@ -219,9 +219,9 @@ mod tests {
 
     #[test]
     fn local_build_loads_over_sixty_four_placed_blocks() {
-        let blocks=(0..128)
+        let blocks=(0..128usize)
             .map(|i|Block{
-                cell:ivec3(-21+i/16,9,i%16-8),
+                cell:ivec3(-21+(i/16) as i32,9,(i%16) as i32-8),
                 kind:(i%MATERIALS.len()) as u8,
             })
             .collect();
