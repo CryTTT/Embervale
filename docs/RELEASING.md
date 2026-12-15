@@ -16,7 +16,7 @@ The native game source is checked out at `C:\Users\user\Documents\Codex\2026-12-
 | Output package | `C:\Users\user\Documents\Codex\2026-12-12\m\outputs\Embervale-Windows-x64.zip` | Portable release ZIP |
 | Staged upload and hashes | `C:\Users\user\Documents\Codex\2026-12-12\m\release-staging\` | Verified ZIP, checksums and release notes |
 
-The screenshots are actual 1280×720 captures taken during the native smoke run. The same run checks first person, movement, collision, the level bridge and the pause menu. The PNGs are committed in `docs/screenshots`, so GitHub displays them in the README.
+The screenshots are captures from the native smoke run: Creative at 1264×761 and first-person combat at 1280×720. The same run checks first person, movement, collision, the level bridge and the pause menu. The PNGs are committed in `docs/screenshots`, so GitHub displays them in the README.
 
 ## Build on Windows
 
