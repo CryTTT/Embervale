@@ -19,9 +19,7 @@ impl Sky {
             void main() {
                 vec2 p = (texcoord*2.0-1.0)*vec2(1.0,-1.0);
                 direction = Facing + Across*p.x + Above*p.y;
-                // Keep the panorama at the far depth plane so subsequent 3D
-                // terrain, structures and characters can pass depth testing.
-                gl_Position = vec4(p, 1.0, 1.0);
+                gl_Position = vec4(p, 0.0, 1.0);
             }"#,
                 fragment: include_str!("sky.frag"),
             },

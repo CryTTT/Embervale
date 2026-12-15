@@ -1,7 +1,7 @@
 //! Macro baked radial valley, forest bands and high broken ridges.
 use super::action::ramp;
 use super::*;
-use macroquad::miniquad::{MipmapFilterMode, TextureWrap};
+use crate::build::MEADOW;
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 const A: usize = 224;
@@ -10,6 +10,10 @@ const MAX_MESH_INDICES: usize = 4500;
 fn high(r: f32, a: f32) -> f32 {
     let ridge =
         (0.56 + 0.44 * (3. * a + 0.4).sin()) * (0.5 + 0.5 * (0.052 * r + 2.2 * a.cos()).sin());
+    // Even the playable square's furthest corners must meet the flat deck.
+    if r <= 32. {
+        return MEADOW;
+    }
     let land = (0.32 + (r - 26.) * 0.08).clamp(0., 4.7);
     let apron = (ramp((r - 29.) / 9., 0., 1.)) * ramp((128. - r) / 30., 0., 1.);
     let raw = land
@@ -20,7 +24,8 @@ fn high(r: f32, a: f32) -> f32 {
                 + 1.1 * (r * 0.264 - 4.7 * a.cos()).sin());
     let x = a.sin() * r;
     let z = a.cos() * r;
-    (raw - 11. * (-((x / 18.).powi(2) + ((z + 70.) / 31.).powi(2)) * 1.5).exp()).max(0.22)
+    let y = (raw - 11. * (-((x / 18.).powi(2) + ((z + 70.) / 31.).powi(2)) * 1.5).exp()).max(0.22);
+    MEADOW + (y - MEADOW) * ramp(r, 32., 41.)
 }
 fn up(r: f32, a: f32) -> Vec3 {
     let dr = (high(r + 0.18, a) - high(r - 0.18, a)) / 0.36;
@@ -36,6 +41,18 @@ fn vertex(p: Vec3, uv: Vec2, tint: Color, n: Vec3) -> Vertex {
         color: tint.into(),
         normal: vec4(n.x, n.y, n.z, 0.),
     }
+}
+fn terrain_color(p: Vec3, n: Vec3) -> Color {
+    let variation = 0.86
+        + 0.09 * (p.x * 0.31 + p.z * 0.21).sin()
+        + 0.05 * (p.z * 0.17 - p.x * 0.12).sin();
+    let grass = vec3(0.25, 0.33, 0.25) * variation;
+    let rock = vec3(0.40, 0.39, 0.36) * (0.91 + variation * 0.12);
+    let exposed = ((1. - n.y.clamp(0., 1.)) * 1.4 + ((p.y - 5.) / 8.).clamp(0., 0.8))
+        .clamp(0., 1.);
+    let snow = ramp((p.y - 18.) / 5., 0., 1.) * 0.72;
+    let albedo = grass.lerp(rock, exposed).lerp(vec3(0.70, 0.72, 0.72), snow);
+    Color::new(albedo.x, albedo.y, albedo.z, 1.)
 }
 // Macroquad clamps individual draw calls to its configured index and vertex
 // limits. Keep every submitted mesh below both limits and remap shared grid
@@ -84,12 +101,9 @@ fn land(min_r: f32, max_r: f32) -> Mesh {
             let a = TAU * j as f32 / A as f32;
             let y = high(r, a);
             let p = vec3(a.sin() * r, y, a.cos() * r);
-            m.vertices.push(vertex(
-                p,
-                vec2(p.x, p.z),
-                Color::new(0.94, 0.93, 0.89, 1.),
-                up(r, a),
-            ));
+            let normal = up(r, a);
+            m.vertices
+                .push(vertex(p, vec2(p.x, p.z), terrain_color(p, normal), normal));
         }
     }
     let row = A + 1;
@@ -101,26 +115,6 @@ fn land(min_r: f32, max_r: f32) -> Mesh {
             let d = c + 1;
             m.indices.extend_from_slice(&[a, c, b, b, c, d]);
         }
-    }
-    m
-}
-fn clearing() -> Mesh {
-    let mut m = Mesh {
-        vertices: Vec::with_capacity(A + 2),
-        indices: Vec::with_capacity(A * 3),
-        texture: None,
-    };
-    let center = vec3(0., 4.96, 0.);
-    let probe = Color::new(0.18, 0.95, 0.22, 1.);
-    m.vertices.push(vertex(center, vec2(0., 0.), probe, Y));
-    for j in 0..A {
-        let a = TAU * j as f32 / A as f32;
-        let p = vec3(23.5 * a.sin(), 4.96, 23.5 * a.cos());
-        m.vertices.push(vertex(p, vec2(p.x, p.z) * 0.026, probe, Y));
-    }
-    for j in 0..A {
-        m.indices
-            .extend_from_slice(&[0, 1 + j as u16, 1 + ((j + 1) % A) as u16]);
     }
     m
 }
@@ -166,7 +160,7 @@ fn canopy(m: &mut Mesh, c: Vec3, radii: Vec3, phase: f32, col: Color) {
     }
 }
 fn make_tree(m: &mut Mesh, x: f32, z: f32, seed: f32) {
-    let ground = high(vec2(x, z).length(), z.atan2(x));
+    let ground = high(vec2(x, z).length(), x.atan2(z));
     let top = ground - 0.12;
     let h = 2.2 + 0.45 * (seed.sin() + 1.);
     let branch = vec3(x + 0.09 * seed.sin(), top + h * 0.68, z + 0.09 * seed.cos());
@@ -236,72 +230,12 @@ fn forest() -> Vec<Mesh> {
     meshes
 }
 pub(super) struct Valley {
-    clearing: Mesh,
+    ground: Vec<Mesh>,
     outer: Vec<Mesh>,
     forest: Vec<Mesh>,
-    material: Option<Material>,
-    _grass: Texture2D,
-    _rock: Texture2D,
 }
 impl Valley {
     pub(super) fn new() -> Self {
-        let mat = load_material(
-            ShaderSource::Glsl {
-                vertex: r#"#version 100
-   attribute vec3 position;attribute vec2 texcoord;attribute vec4 color0;attribute vec4 normal;
-   uniform mat4 Model;uniform mat4 Projection;
-   varying highp vec2 uv;varying lowp vec4 tint;varying highp vec3 world;varying highp vec3 nrm;
-   void main(){vec4 p=Model*vec4(position,1.0);world=p.xyz;uv=texcoord;tint=color0/255.0;nrm=mat3(Model)*normal.xyz;gl_Position=Projection*p;}"#,
-                fragment: include_str!("valley.frag"),
-            },
-            MaterialParams {
-                pipeline_params: PipelineParams {
-                    depth_write: true,
-                    depth_test: macroquad::miniquad::Comparison::LessOrEqual,
-                    color_blend: Some(macroquad::miniquad::BlendState::new(
-                        macroquad::miniquad::Equation::Add,
-                        macroquad::miniquad::BlendFactor::Value(
-                            macroquad::miniquad::BlendValue::SourceAlpha,
-                        ),
-                        macroquad::miniquad::BlendFactor::OneMinusValue(
-                            macroquad::miniquad::BlendValue::SourceAlpha,
-                        ),
-                    )),
-                    ..Default::default()
-                },
-                textures: vec!["Grass".into(), "Rock".into()],
-                uniforms: vec![UniformDesc::new("CamPos", UniformType::Float3)],
-                ..Default::default()
-            },
-        );
-        if let Err(e) = &mat {
-            eprintln!("Valley shader unavailable: {e:?}");
-        }
-        let grass = crate::ui::image(include_bytes!(
-            "../../assets/valley/aerial_grass_rock_Diffuse.png"
-        ));
-        let rock = crate::ui::image(include_bytes!(
-            "../../assets/valley/rock_face_03_Diffuse.png"
-        ));
-        for texture in [&grass, &rock] {
-            unsafe {
-                let c = macroquad::window::get_internal_gl().quad_context;
-                c.texture_set_wrap(
-                    texture.raw_miniquad_id(),
-                    TextureWrap::Repeat,
-                    TextureWrap::Repeat,
-                );
-                c.texture_set_filter(
-                    texture.raw_miniquad_id(),
-                    FilterMode::Linear,
-                    MipmapFilterMode::Linear,
-                );
-            }
-        }
-        if let Ok(m) = &mat {
-            m.set_texture("Grass", grass.clone());
-            m.set_texture("Rock", rock.clone());
-        }
         let mut forest_meshes = forest();
         // A real sheet of water lies below the keep in the valley basin.
         let mut lake = Mesh {
@@ -326,24 +260,18 @@ impl Valley {
         lake.indices.extend_from_slice(&[0, 2, 1, 0, 3, 2]);
         forest_meshes.push(lake);
         let forest = forest_meshes.into_iter().flat_map(split_mesh).collect();
-        let clearing = clearing();
         Self {
-            material: mat.ok(),
-            _grass: grass,
-            _rock: rock,
-            clearing,
+            ground: split_mesh(land(0., 23.5)),
             outer: split_mesh(land(23.5, 144.)),
             forest,
         }
     }
-    pub(super) fn draw(&self, camera: &Camera3D, inner_landscape: bool) {
-        let Some(m) = &self.material else { return };
-        m.set_uniform("CamPos", camera.position);
-        gl_use_material(m);
+    pub(super) fn draw(&self, _camera: &Camera3D, inner_landscape: bool) {
+        gl_use_default_material();
         if inner_landscape {
-            gl_use_default_material();
-            draw_mesh(&self.clearing);
-            gl_use_material(m);
+            for mesh in &self.ground {
+                draw_mesh(mesh);
+            }
         }
         for mesh in &self.outer {
             draw_mesh(mesh);
@@ -351,7 +279,6 @@ impl Valley {
         for mesh in &self.forest {
             draw_mesh(mesh);
         }
-        gl_use_default_material();
     }
 }
 

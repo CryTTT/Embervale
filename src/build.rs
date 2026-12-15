@@ -4,6 +4,7 @@ use crate::{
     platforms::Deck,
 };
 use macroquad::prelude::*;
+pub const MEADOW: f32 = 1.;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Block {
     pub x: i16,
@@ -63,7 +64,12 @@ impl Sandbox {
         )
     }
     pub fn decks(&self) -> Vec<Deck> {
-        self.blocks.iter().copied().map(Self::deck).collect()
+        let mut decks = Vec::with_capacity(self.blocks.len() + 1);
+        // A shallow meadow below the raised supports gives the build sandbox
+        // a real landing surface instead of a textured but non-colliding void.
+        decks.push(Deck::new(Vec3::Y * MEADOW, vec3(44., 1., 44.)));
+        decks.extend(self.blocks.iter().copied().map(Self::deck));
+        decks
     }
     pub fn counts(&self) -> [u8; 3] {
         self.stock
