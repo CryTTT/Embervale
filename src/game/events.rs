@@ -57,9 +57,14 @@ impl World {
             if !vulnerable || guarded {
                 return None;
             }
-            victim.kb = victim.kb * 0.4 + hit.heading * 3.8;
-            victim.vel.y = victim.vel.y.max(2.8);
-            victim.fall_step = COMBAT_TICK;
+            // A non-damaging interrupt uses the same discrete drag and
+            // launch profile as a normal hit. Cancel momentum into the
+            // contact so that a sprint cannot mask the whole reaction.
+            let into = victim.vel.dot(hit.heading).min(0.);
+            victim.vel -= hit.heading * into;
+            victim.running = false;
+            victim.sprint_delay = COMBAT_TICK;
+            victim.launch_from_contact(hit.heading, None, self.launch);
         } else {
             victim.hit(
                 hit.heading,

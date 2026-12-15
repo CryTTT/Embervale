@@ -229,6 +229,9 @@ impl Hero{
      self.crit=critical;
      if !fresh {return}
      self.flash=DAMAGE_WINDOW;
+     self.launch_from_contact(dir,sprint,launch);
+ }
+ fn launch_from_contact(&mut self,dir:Vec3,sprint:Option<Vec3>,launch:Launch){
      self.vel.x*=0.5;
      self.vel.z*=0.5;
      self.takeoff=0.;
@@ -249,7 +252,7 @@ pub struct Bolt{pub pos:Vec3,pub v:Vec3,pub owner:u32,pub target:u32,pub dmg:i32
 pub struct World{#[serde(default)] pub launch:Launch,pub p:Vec<Hero>,pub arrows:Vec<Bolt>,pub chat:Vec<String>,pub time:f32}
 #[derive(Serialize,Deserialize,Clone,Debug)]
 pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize),Practice(usize,Difficulty),Rematch,Course,Checkpoint}
-fn arrow_contact(start:Vec3,end:Vec3,height:f32)->bool {
+fn projectile_contact(start:Vec3,end:Vec3,height:f32)->bool {
     let d=end-start;
     let (mut lo,mut hi)=(0.0_f32,1.0_f32);
     if d.y.abs()<1e-6 {
@@ -307,7 +310,7 @@ impl World{
      p.sprint_delay=0.;
  }
  if c.z>=0.8 {c.tapped|=p.input.tapped;}
- p.cast|=c.hold && !p.input.hold && p.gear[c.slot]==3;
+ p.cast|=c.hold && (!p.input.hold || p.input.slot!=c.slot) && p.gear[c.slot]==3;
  p.jump_pending|=c.jump;
  // Keep the first click's view and hotbar selection even if another packet
  // arrives before this fixed step. Never use client coordinates for reach.
@@ -380,7 +383,7 @@ impl World{
  }
  if p.result!=0{continue}
  if enemy==0{p.walk(dt);p.attack=(p.attack-dt).max(0.);if p.input.attack&&p.attack<=0.11{p.attack=0.22}p.input.attack=false;p.input.drop=false;continue}
- let Some(q)=other else{continue};
+ if other.is_none(){continue}
  if p.waiting {continue}
  p.elapsed+=dt;
  p.combo_time=(p.combo_time-dt).max(0.);
@@ -409,18 +412,6 @@ impl World{
      }
  }
  p.cast=false;
- if let Some((mut pos,mut velocity))=p.float{
-     pos+=velocity*dt;
-     velocity.y-=16.*dt;
-     let delta=pos-q;
-     p.float=if delta.xz().length()<0.46 && (0.0..=1.85).contains(&delta.y){
-         interrupts.push(Knock{target:enemy,heading:vec3(velocity.x,0.,velocity.z).normalize_or_zero(),
-             damage:0,sprint:None,kind:Kind::Rod,at:pos});
-         None
-     }else if pos.y<0. || pos.distance(p.eye())>12. || pos.xz().abs().max_element()>ARENA_LIMIT+0.3{
-         None
-     }else{Some((pos,velocity))};
- }
  let click=p.strike.take().unwrap_or(c);
  let can_swing=!(p.blocking && click.hold && p.gear[click.slot]==1);
  p.blocking=p.weapon()==1&&c.hold;
@@ -455,6 +446,25 @@ impl World{
          pos.z=(pos.z+delta.z).clamp(-ARENA_LIMIT,ARENA_LIMIT);
      }
  }
+ // The float and its target both move during a fixed step. Sweep the
+ // segment relative to the same post-movement body as an arrow.
+ for i in 0..self.p.len() {
+     let p=&self.p[i];
+     let Some((start,mut velocity))=p.float else {continue};
+     if p.result!=0 {continue}
+     let Some(j)=self.at(p.enemy) else {continue};
+     let target=&self.p[j];
+     let end=start+velocity*dt;
+     velocity.y-=16.*dt;
+     let active=if projectile_contact(start-starts[j],end-target.pos,1.87-target.low){
+         interrupts.push(Knock{target:p.enemy,heading:velocity.xz().normalize_or_zero().extend(0.).xzy(),
+             damage:0,sprint:None,kind:Kind::Rod,at:end});
+         None
+     }else if end.y<0. || end.distance(p.eye())>12. || end.xz().abs().max_element()>ARENA_LIMIT+0.3{
+         None
+     }else{Some((end,velocity))};
+     self.p[i].float=active;
+ }
  for (i,click) in swings {
      let p=&self.p[i];
      let Some(q)=self.get(p.enemy) else {continue};
@@ -483,7 +493,7 @@ impl World{
  // Test the entire travelled segment in target-relative space. A fast
  // projectile can cross a moving player's shoulder between fixed steps.
 
- if arrow_contact(old-starts[j],b.pos-p.pos,1.87-p.low){
+ if projectile_contact(old-starts[j],b.pos-p.pos,1.87-p.low){
  let dir=b.v.xz().normalize_or_zero().extend(0.).xzy();
  let point=p.pos-dir*PLAYER_HALF_WIDTH+Vec3::Y*b.pos.y.clamp(0.06,1.8-p.low);
  hits.push(Knock{target:p.id,heading:dir,damage:b.dmg,sprint:None,kind:Kind::Arrow,at:point});return false}
@@ -926,6 +936,51 @@ mod tests {
     }
 
     #[test]
+    fn rod_reverses_a_sprint_without_spending_the_next_melee_hit() {
+        for launch in [Launch::Low,Launch::Classic] {
+            for swap in [false,true] {
+                let mut w=lobby();
+                w.launch=launch;
+                w.pair(1,2,0);
+                if swap {w.p.swap(0,1);}
+                let (a,b)=(w.at(1).unwrap(),w.at(2).unwrap());
+                w.p[a].pos=Vec3::Z*4.;
+                w.p[b].pos=Vec3::NEG_Z*4.;
+                w.p[b].vel.z=SPRINT;
+                w.act(2,Cmd::Controls(Input{z:1.,sprint:true,yaw:std::f32::consts::PI,..Default::default()}));
+                w.act(1,Cmd::Controls(Input{slot:2,hold:true,pitch:-0.045,..Default::default()}));
+                for _ in 0..65 {
+                    w.update(STEP);
+                    if w.p[a].score.interrupts==1{break}
+                }
+                assert_eq!(w.p[a].score.interrupts,1);
+                let contact=w.p[b].pos.z;
+                assert!(w.p[b].impact_time>0.);
+                for _ in 0..15{w.update(STEP);}
+                let moved=contact-w.p[b].pos.z;
+                assert!(moved>0.31,"running opponent retreated only {moved} at {launch:?}");
+                assert_eq!((w.p[b].hp,w.p[b].flash,w.p[a].score.dealt),(100,0.,0));
+                w.p[b].hit(Vec3::NEG_Z,6,None,false,launch);
+                assert_eq!(w.p[b].hp,94);
+            }
+        }
+    }
+
+    #[test]
+    fn a_grazing_rod_hits_between_samples_but_a_clear_miss_does_not() {
+        for (x,contacts) in [(0.459,1),(0.47,0)] {
+            let mut w=lobby();
+            w.pair(1,2,0);
+            w.p[0].pos=Vec3::Z*3.;
+            w.p[1].pos=Vec3::ZERO;
+            w.p[0].input.slot=2;
+            w.p[0].float=Some((vec3(x,1.,0.075),-Vec3::Z*18.));
+            w.update(STEP);
+            assert_eq!(w.p[0].score.interrupts,contacts);
+        }
+    }
+
+    #[test]
     fn switching_slots_retracts_rod_and_guard_rejects_it() {
         let mut w=lobby();
         w.pair(1,2,0);
@@ -988,8 +1043,8 @@ mod tests {
         let arrow=&w.arrows[0];
         assert!((arrow.pos.z-(9.6-0.37-3.)).abs()<0.02);
         assert!((arrow.v.z+59.4).abs()<0.01);
-        assert!(arrow_contact(vec3(-0.25,1.,0.45),vec3(0.25,1.,0.45),1.87));
-        assert!(!arrow_contact(vec3(-0.25,1.9,0.45),vec3(0.25,1.9,0.45),1.87));
+        assert!(projectile_contact(vec3(-0.25,1.,0.45),vec3(0.25,1.,0.45),1.87));
+        assert!(!projectile_contact(vec3(-0.25,1.9,0.45),vec3(0.25,1.9,0.45),1.87));
     }
 
     #[test]

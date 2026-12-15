@@ -90,6 +90,7 @@ struct AnimState{
  prev_pos:Vec3,
  hit_direction:Vec3,
  last_flash:f32,
+ last_rod:bool,
  hit_strength:f32,
  hit_age:f32,
  hit_flight:f32,
@@ -114,13 +115,16 @@ impl AnimState{
    self.action.advance(p,dt,self.smooth_vel);
   }
   // Preserve the launch direction even after floor friction removes the impulse.
-  if p.flash>self.last_flash || (!self.init && p.impact_time>0.) {
+  let rod=p.contact.filter(|hit|hit.kind==Kind::Rod);
+  let interrupted=rod.is_some()&&!self.last_rod;
+  self.last_rod=rod.is_some();
+  if interrupted || p.flash>self.last_flash || (!self.init && p.impact_time>0.) {
    self.hit_direction=p.kb.xz().normalize_or_zero().extend(0.).xzy();
    if self.hit_direction.length_squared()<0.01{
        self.hit_direction=p.contact.map_or(-forward(p.yaw),|hit|-hit.normal);
    }
-   self.hit_strength=if p.blocking{0.52}else if p.crit{1.12}else{1.};
-   self.hit_age=(0.5-p.flash).max(0.);
+   self.hit_strength=if interrupted{0.65}else if p.blocking{0.52}else if p.crit{1.12}else{1.};
+   self.hit_age=rod.map_or((0.5-p.flash).max(0.),|hit|hit.age);
    // Keep the same recovery foot as the player turns in the air.
    let local=Quat::from_rotation_y(p.yaw)*self.hit_direction;
    self.catch_side=if local.x.abs()>0.25{local.x.signum()}else if local.z>=0.{1.}else{-1.};
