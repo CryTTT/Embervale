@@ -160,7 +160,7 @@ pub fn collect(w: &World, prev: &World, id: u32, out: &mut Vec<Cue>) {
         return;
     }
     footsteps(p, old, 0., 0.76, out);
-    if p.vel.y > 7. && old.vel.y <= 0. && p.flash == 0. {
+    if p.vel.y > 7. && old.vel.y <= 0. && p.flash == 0. && p.impact_time <= 0. {
         out.push(Cue::new(4))
     }
     if p.result != 0 {

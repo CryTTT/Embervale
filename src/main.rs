@@ -22,7 +22,13 @@ impl Client{
  Self{picked:None,ui,gfx,horizon:horizon::Horizon::new(),actual:World::default(),visible:World::default(),id:1,net:None,host:None,panel:Panel::Home,mode:0,view:0,name:"Rowan".into(),skin:0,addr:"127.0.0.1".into(),buf:String::new(),error:String::new(),toast:String::new(),until:0.,controls:Input::default(),autorun:false,full:false,grab:false,mouse:aim::Mouse::default(),quit:false,acc:0.,dt:0.,next_send:0.,prev_enemy:u32::MAX,prev_spawn:0,last_w:-1.,fov:0.,smoke:false,playtest:false,smoke_frame:0,settings:settings::Settings::default(),dragging:false,local_swing:0.,silent:false,audio_events:Vec::with_capacity(8),just_chat:false,server_ip:String::new()}
  }
  fn tell(&mut self,s:&str){self.toast=s.into();self.until=get_time()+3.}
- fn cmd(&mut self,cmd:Cmd){if let Some(link)=&self.net{link.send(cmd);}else{self.actual.act(self.id,cmd)}}
+ fn cmd(&mut self,cmd:Cmd){
+ if matches!(&cmd,Cmd::Course|Cmd::Checkpoint|Cmd::Practice(..)|Cmd::Accept|Cmd::Leave|Cmd::Rematch){
+     self.autorun=false;
+     self.controls=Input{yaw:self.controls.yaw,pitch:self.controls.pitch,..Default::default()};
+ }
+ if let Some(link)=&self.net{link.send(cmd);}else{self.actual.act(self.id,cmd)}
+ }
  fn home(&mut self){
  self.net=None;self.host=None;self.buf.clear();self.server_ip.clear();self.next_send=0.;
  self.actual=World::default();self.visible=World::default();self.panel=Panel::Home;self.prev_enemy=u32::MAX;self.error.clear();self.controls=Input::default();self.autorun=false;self.until=0.;
@@ -122,7 +128,7 @@ fn input(mut state:NonSendMut<Client>){
  }
  else if me.enemy==0&&is_key_pressed(K::G){s.cmd(Cmd::Course);return}
  else if me.course.is_some()&&is_key_pressed(K::C){s.cmd(Cmd::Checkpoint);return}
- else if me.enemy==0&&is_key_pressed(K::R){s.queue()}
+ else if me.enemy==0&&is_key_pressed(K::R){s.queue();return}
  else if me.enemy==0&&is_key_pressed(K::M)&&!me.queue{s.mode=(s.mode+1)%3}
  if is_key_pressed(K::Minus)||is_key_pressed(K::Equal){
      s.settings.set_percent(s.settings.view().percent+if is_key_pressed(K::Equal){1.}else{-1.});
@@ -170,6 +176,9 @@ fn input(mut state:NonSendMut<Client>){
 }
 fn simulation(mut state:NonSendMut<Client>){
  let s=&mut *state;if s.actual.get(s.id).is_none(){return}
+ // A local command can replace the hero during input. Do not send the
+ // previous plaza's movement or camera to a fresh spawn for one frame.
+ if s.actual.get(s.id).is_some_and(|p|p.enemy!=s.prev_enemy || p.respawns!=s.prev_spawn) && !s.playtest {return}
  s.local_swing=(s.local_swing-s.dt).max(0.);
  if let Some(me)=s.actual.get(s.id) {
      if s.controls.attack && s.local_swing<=0.11 && !me.blocking && me.charge==0. {
@@ -216,7 +225,7 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
  if s.net.is_some(){
  // Predict one render interval with the same acceleration and air control as the host.
  // Keep combat, damage and the final position authoritative on the server.
- let prediction=if p.flash>old.flash {
+ let prediction=if p.flash>old.flash || (p.impact_time>0. && old.impact_time<=0.) {
      // Start from the server launch velocity, never blend it with a stale jump.
      p.pos
  }else if me && p.result==0 {
