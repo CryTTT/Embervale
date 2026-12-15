@@ -530,7 +530,7 @@ impl Graphics{
  self.toon.silhouettes(self.shadows.texture(),deck);
  self.sky.draw(&cam,time);
  set_camera(&cam);
- self.valley.draw(&cam,building.is_some());
+ self.valley.draw(&cam,building.is_some(),time);
  self.toon.begin(cam.position,time,true);
  if building.is_none(){draw_mesh(&self.floor);}
  let cam_dir=(cam.target-cam.position).normalize_or_zero();

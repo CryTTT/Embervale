@@ -1,4 +1,4 @@
-//! Macro baked radial valley, forest bands and high broken ridges.
+//! A contiguous valley floor, ridges and tree stands around the play space.
 use super::action::ramp;
 use super::*;
 use crate::build::MEADOW;
@@ -43,13 +43,11 @@ fn vertex(p: Vec3, uv: Vec2, tint: Color, n: Vec3) -> Vertex {
     }
 }
 fn terrain_color(p: Vec3, n: Vec3) -> Color {
-    let variation = 0.86
-        + 0.09 * (p.x * 0.31 + p.z * 0.21).sin()
-        + 0.05 * (p.z * 0.17 - p.x * 0.12).sin();
+    let variation =
+        0.86 + 0.09 * (p.x * 0.31 + p.z * 0.21).sin() + 0.05 * (p.z * 0.17 - p.x * 0.12).sin();
     let grass = vec3(0.25, 0.33, 0.25) * variation;
     let rock = vec3(0.40, 0.39, 0.36) * (0.91 + variation * 0.12);
-    let exposed = ((1. - n.y.clamp(0., 1.)) * 1.4 + ((p.y - 5.) / 8.).clamp(0., 0.8))
-        .clamp(0., 1.);
+    let exposed = ((1. - n.y.clamp(0., 1.)) * 1.4 + ((p.y - 5.) / 8.).clamp(0., 0.8)).clamp(0., 1.);
     let snow = ramp((p.y - 18.) / 5., 0., 1.) * 0.72;
     let albedo = grass.lerp(rock, exposed).lerp(vec3(0.70, 0.72, 0.72), snow);
     Color::new(albedo.x, albedo.y, albedo.z, 1.)
@@ -90,13 +88,15 @@ fn split_mesh(source: Mesh) -> Vec<Mesh> {
     parts
 }
 fn land(min_r: f32, max_r: f32) -> Mesh {
+    // The inner disc is planar and only needs the boundary vertices.
+    let rings = if max_r <= 32. { 1 } else { R };
     let mut m = Mesh {
-        vertices: Vec::with_capacity((A + 1) * (R + 1)),
-        indices: Vec::with_capacity(A * R * 6),
+        vertices: Vec::with_capacity((A + 1) * (rings + 1)),
+        indices: Vec::with_capacity(A * rings * 6),
         texture: None,
     };
-    for i in 0..=R {
-        let r = min_r + (max_r - min_r) * i as f32 / R as f32;
+    for i in 0..=rings {
+        let r = min_r + (max_r - min_r) * i as f32 / rings as f32;
         for j in 0..=A {
             let a = TAU * j as f32 / A as f32;
             let y = high(r, a);
@@ -107,7 +107,7 @@ fn land(min_r: f32, max_r: f32) -> Mesh {
         }
     }
     let row = A + 1;
-    for i in 0..R {
+    for i in 0..rings {
         for j in 0..A {
             let a = (i * row + j) as u16;
             let b = a + 1;
@@ -122,7 +122,7 @@ fn tri(m: &mut Mesh, a: Vec3, b: Vec3, c: Vec3, tint: Color) {
     let n = (b - a).cross(c - a).normalize_or_zero();
     let k = m.vertices.len() as u16;
     for p in [a, b, c] {
-        m.vertices.push(vertex(p, vec2(p.x, p.z) * 0.42, tint, n));
+        m.vertices.push(vtx(p, vec2(p.x, p.z) * 0.42, tint, n, 1.));
     }
     m.indices.extend_from_slice(&[k, k + 1, k + 2]);
 }
@@ -148,7 +148,7 @@ fn canopy(m: &mut Mesh, c: Vec3, radii: Vec3, phase: f32, col: Color) {
                 radii.z * radial * a.sin(),
             );
             m.vertices
-                .push(vertex(p, vec2(p.x, p.z) * 0.42, col, normal));
+                .push(vtx(p, vec2(p.x, p.z) * 0.42, col, normal, 2.));
         }
     }
     for ring in 0..RINGS {
@@ -233,9 +233,64 @@ pub(super) struct Valley {
     ground: Vec<Mesh>,
     outer: Vec<Mesh>,
     forest: Vec<Mesh>,
+    material: Option<Material>,
+    _surfaces: [Texture2D; 2],
 }
 impl Valley {
     pub(super) fn new() -> Self {
+        let material = load_material(
+            ShaderSource::Glsl {
+                vertex: r#"#version 100
+                attribute vec3 position;
+                attribute vec2 texcoord;
+                attribute vec4 color0;
+                attribute vec4 normal;
+                uniform mat4 Projection;
+                uniform mat4 Model;
+                varying highp vec2 uv;
+                varying lowp vec4 tint;
+                varying highp vec3 world;
+                varying highp vec4 surface;
+                void main() {
+                    world = (Model * vec4(position, 1.)).xyz;
+                    uv = texcoord;
+                    tint = color0 / 255.;
+                    surface = normal;
+                    gl_Position = Projection * vec4(world, 1.);
+                }"#,
+                fragment: include_str!("valley.frag"),
+            },
+            MaterialParams {
+                pipeline_params: PipelineParams {
+                    depth_write: true,
+                    depth_test: macroquad::miniquad::Comparison::LessOrEqual,
+                    ..Default::default()
+                },
+                textures: vec!["Grass".into(), "Rock".into()],
+                uniforms: vec![
+                    UniformDesc::new("CamPos", UniformType::Float3),
+                    UniformDesc::new("Clock", UniformType::Float1),
+                    UniformDesc::new("Courtyard", UniformType::Float1),
+                ],
+                ..Default::default()
+            },
+        )
+        .map_err(|e| eprintln!("Valley shader unavailable: {e:?}"))
+        .ok();
+        let grass = crate::ui::image(include_bytes!(
+            "../../assets/valley/aerial_grass_rock_Diffuse.png"
+        ));
+        let rock = crate::ui::image(include_bytes!(
+            "../../assets/valley/rock_face_03_Diffuse.png"
+        ));
+        // A mipmapped sampler needs every level populated before the first draw.
+        // Use the same generation and wrap path as the courtyard materials.
+        super::surface(&grass, true);
+        super::surface(&rock, true);
+        if let Some(m) = &material {
+            m.set_texture("Grass", grass.clone());
+            m.set_texture("Rock", rock.clone());
+        }
         let mut forest_meshes = forest();
         // A real sheet of water lies below the keep in the valley basin.
         let mut lake = Mesh {
@@ -250,25 +305,38 @@ impl Valley {
             vec3(-16., 1.1, -42.),
         ];
         for p in rect {
-            lake.vertices.push(vertex(
+            lake.vertices.push(vtx(
                 p,
                 vec2(p.x, p.z),
                 Color::new(0.39, 0.55, 0.59, 0.80),
                 Y,
+                3.,
             ));
         }
         lake.indices.extend_from_slice(&[0, 2, 1, 0, 3, 2]);
         forest_meshes.push(lake);
         let forest = forest_meshes.into_iter().flat_map(split_mesh).collect();
         Self {
-            ground: split_mesh(land(0., 23.5)),
-            outer: split_mesh(land(23.5, 144.)),
+            ground: split_mesh(land(0., 32.)),
+            outer: split_mesh(land(32., 144.)),
             forest,
+            material,
+            _surfaces: [grass, rock],
         }
     }
-    pub(super) fn draw(&self, _camera: &Camera3D, inner_landscape: bool) {
-        gl_use_default_material();
-        if inner_landscape {
+    pub(super) fn draw(&self, camera: &Camera3D, inner_landscape: bool, time: f32) {
+        if let Some(m) = &self.material {
+            m.set_uniform("CamPos", camera.position);
+            m.set_uniform("Clock", time);
+            m.set_uniform(
+                "Courtyard",
+                if inner_landscape { 0f32 } else { KEEP_RADIUS },
+            );
+            gl_use_material(m);
+        } else {
+            gl_use_default_material();
+        }
+        if self.material.is_some() || inner_landscape {
             for mesh in &self.ground {
                 draw_mesh(mesh);
             }
@@ -279,6 +347,7 @@ impl Valley {
         for mesh in &self.forest {
             draw_mesh(mesh);
         }
+        gl_use_default_material();
     }
 }
 
