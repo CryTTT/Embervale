@@ -58,7 +58,7 @@ impl Hero {
         } else if self.build_mode {
             self.build_decks
                 .iter()
-                .filter(|d| d.supports(self.pos))
+                .filter(|d| d.max.y <= self.pos.y + 0.001 && d.overlaps(self.pos))
                 .map(|d| d.max.y)
                 .fold(0., f32::max)
         } else {

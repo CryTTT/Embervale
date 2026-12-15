@@ -123,9 +123,9 @@ impl Settings {
             self.save();
         }
     }
-    pub fn sprint_button(&mut self, ui: &Ui, x: f32, y: f32, smoke: bool) {
+    pub fn sprint_button(&mut self, ui: &Ui, x: f32, y: f32, width: f32, smoke: bool) {
         let label = if self.auto_sprint { "Auto-sprint ON   [Z]" } else { "Auto-sprint OFF   [Z]" };
-        if ui.button(label, x, y, 268., 40., self.auto_sprint) {
+        if ui.button(label, x, y, width, 40., self.auto_sprint) {
             self.toggle_sprint(smoke)
         }
     }

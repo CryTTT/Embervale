@@ -97,7 +97,7 @@ impl Sandbox {
     pub fn spawn(&mut self, hero: &mut Hero) {
         hero.build_mode = true;
         hero.build_decks = self.decks();
-        let mut p = islands()[0].top() + vec3(0.5, 0., 0.5);
+        let mut p = islands()[0].top() + vec3(-0.75, 0., 0.5);
         // Returning to the island stays safe even if you built on the spawn.
         for deck in &hero.build_decks {
             if deck.overlaps(p) {
@@ -115,7 +115,7 @@ impl Sandbox {
         hero.fall_step = 0.;
         hero.airborne_motion = false;
         hero.yaw = std::f32::consts::FRAC_PI_2;
-        hero.pitch = -0.52;
+        hero.pitch = -0.365;
         hero.input = Input {
             yaw: hero.yaw,
             pitch: hero.pitch,
@@ -174,7 +174,10 @@ impl Sandbox {
                     },
                 ))
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .min_by(|a, b| {
+                a.0.total_cmp(&b.0)
+                    .then_with(|| b.1.placed.is_some().cmp(&a.1.placed.is_some()))
+            })
             .map(|(_, hit)| hit)
     }
     fn hit(&self, hero: &Hero) -> Option<Hit> {
@@ -275,17 +278,67 @@ impl Sandbox {
         self.held_action = None;
         self.next_repeat = 0.;
     }
-    pub fn input(&mut self, hero: &mut Hero, c: Input) {
+    // Exercise the real crouch, collision, eye ray and stock during the
+    // Windows package capture. No construction is injected into the scene.
+    pub fn bridge_preview(&mut self, hero: &mut Hero) {
+        use crate::game::STEP;
+        hero.input = Input {
+            yaw: -std::f32::consts::FRAC_PI_2,
+            pitch: -80.5_f32.to_radians(),
+            shift: true,
+            z: -1.,
+            ..Default::default()
+        };
+        let mut cooldown = 0.;
+        for _ in 0..1800 {
+            hero.walk(STEP);
+            assert!(
+                (hero.pos.y - ISLAND_TOP).abs() < 0.001,
+                "lost footing while bridging"
+            );
+            if hero.pos.x > -1.8 {
+                break;
+            }
+            cooldown -= STEP;
+            if cooldown > 0. {
+                continue;
+            }
+            self.selected = match self.blocks.len() {
+                0 | 6 => 0,
+                3 => 2,
+                _ => 1,
+            };
+            if let Some(h) = self.hit(hero) {
+                if let Ok(b) = self.candidate(hero.pos, h) {
+                    assert_eq!(b.cell, ivec3(-11 + self.blocks.len() as i32, 4, 0));
+                    self.apply(hero, Some(h), Action::Place);
+                    cooldown = REPEAT;
+                }
+            }
+        }
+        assert!(islands()[1].supports(hero.pos));
+        assert_eq!(self.stock, [20, 26, 11]);
+        hero.input = Input {
+            yaw: -std::f32::consts::FRAC_PI_2,
+            pitch: -0.38,
+            ..Default::default()
+        };
+        for _ in 0..48 {
+            hero.walk(STEP);
+        }
+        self.stroke = 0.;
+    }
+    pub fn input(&mut self, hero: &mut Hero, eye: Vec3, c: Input) {
         // Only a fresh press can start a hold, so clicking a menu button
         // never destroys a block when the pointer is recaptured.
         let button = |action| match action {
             Action::Place => MouseButton::Right,
             Action::Break => MouseButton::Left,
         };
-        if let Some(a) = [Action::Break, Action::Place]
+        let pressed = [Action::Break, Action::Place]
             .into_iter()
-            .find(|&a| is_mouse_button_pressed(button(a)))
-        {
+            .find(|&a| is_mouse_button_pressed(button(a)));
+        if let Some(a) = pressed {
             self.held_action = Some(a);
             self.next_repeat = 0.;
         } else if self
@@ -296,7 +349,17 @@ impl Sandbox {
         }
         if let Some(action) = self.held_action.filter(|_| self.next_repeat <= 0.) {
             self.next_repeat = REPEAT;
-            let hit = self.ray(hero.eye(), look(c.yaw, c.pitch));
+            let hit = self.ray(eye, look(c.yaw, c.pitch));
+            // A held click can spend several frames crossing the top of the
+            // last piece. Don't flash an error until a new deliberate press.
+            if pressed.is_none()
+                && !hit.is_some_and(|h| match action {
+                    Action::Place => self.candidate(hero.pos, h).is_ok(),
+                    Action::Break => h.placed.is_some(),
+                })
+            {
+                return;
+            }
             self.apply(hero, hit, action);
         }
     }
@@ -453,10 +516,10 @@ impl Sandbox {
             0xe6c388,
         );
     }
-    pub fn hud(&self, u: &crate::ui::Ui, hero: &Hero, autorun: bool) {
+    pub fn hud(&self, u: &crate::ui::Ui, hero: &Hero, autorun: bool, auto_sprint: bool) {
         use crate::ui::{CREAM, GOLD, NIGHT};
-        u.shade(24., 24., 308., 79., NIGHT, 0.90, 0.35, false);
-        u.rect(24., 24., 3., 79., GOLD);
+        u.shade(24., 24., 308., 103., NIGHT, 0.90, 0.35, false);
+        u.rect(24., 24., 3., 103., GOLD);
         u.text("Creative Build", 44., 48., 25., CREAM, false);
         u.text(
             &format!(
@@ -468,6 +531,27 @@ impl Sandbox {
             80.,
             17.,
             GOLD,
+            false,
+        );
+        let sprint = if auto_sprint {
+            "Z   Auto-sprint ON"
+        } else {
+            "Z   Auto-sprint OFF"
+        };
+        u.text(
+            sprint,
+            44.,
+            105.,
+            15.,
+            if auto_sprint { GOLD } else { CREAM },
+            false,
+        );
+        u.text(
+            if autorun { "N   Run ON" } else { "N   Run OFF" },
+            206.,
+            105.,
+            15.,
+            if autorun { GOLD } else { CREAM },
             false,
         );
         u.shade(945., 24., 310., 90., NIGHT, 0.36, 0.89, false);
@@ -492,9 +576,6 @@ impl Sandbox {
             16.,
             CREAM,
         );
-        if autorun {
-            u.label("N    AUTO-RUN", 640., 52., 16., GOLD)
-        }
         for (i, name) in MATERIALS.iter().enumerate() {
             let x = 431. + i as f32 * 142.;
             let active = self.selected as usize == i;
@@ -529,8 +610,28 @@ impl Sandbox {
             &self.notice
         } else if hero.pos.y < ISLAND_TOP - 0.1 {
             "Build from the ground or press C to return"
+        } else if hero.input.shift
+            && self.hit(hero).is_some_and(|h| {
+                h.face.y == 0.
+                    && h.cell().y + 1 == hero.pos.y.round() as i32
+                    && self.candidate(hero.pos, h).is_ok()
+            })
+        {
+            "Level bridge    /    Right-click to extend"
+        } else if hero.input.shift
+            && self
+                .ray(hero.eye(), look(hero.yaw, -80.5_f32.to_radians()))
+                .is_some_and(|h| h.face.y == 0. && h.cell().y + 1 == hero.pos.y.round() as i32)
+        {
+            if hero.pitch > -80.5_f32.to_radians() {
+                "Look almost straight down at the exposed side"
+            } else {
+                "Raise your aim slightly towards the rim"
+            }
+        } else if hero.input.shift && hero.pitch < -0.7 {
+            "Hold Shift and back up to the very edge"
         } else if self.blocks.is_empty() {
-            "Hold Shift at an edge and aim at its side to bridge"
+            "To bridge, face the island and back up with Shift"
         } else {
             ""
         };
@@ -587,6 +688,33 @@ mod tests {
         assert_eq!(b.stock[1], 30);
     }
 
+    #[test]
+    fn placement_follows_each_face_even_at_negative_coordinates() {
+        let base = Block {
+            cell: ivec3(-10, 6, -2),
+            kind: 1,
+        };
+        let mut b = Sandbox::default();
+        b.blocks.push(base);
+        b.stock[1] -= 1;
+        for axis in Vec3::AXES {
+            for sign in [-1., 1.] {
+                let normal = axis * sign;
+                let origin = base.deck().center() + normal * 2.;
+                let hit = b.ray(origin, -normal).unwrap();
+                assert_eq!(hit.placed, Some(0));
+                assert_eq!(hit.cell(), base.cell + normal.as_ivec3());
+                assert_eq!(hit.face, normal);
+            }
+        }
+    }
+    #[test]
+    fn crouching_backwards_bridges_the_whole_gap_without_falling_or_building_up() {
+        let mut b = Sandbox::default();
+        let mut h = Hero::new(1, String::new(), 0);
+        b.spawn(&mut h);
+        b.bridge_preview(&mut h);
+    }
     #[test]
     fn build_islands_support_walks_jumps_and_landings() {
         let b = Sandbox::default();

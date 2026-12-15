@@ -213,7 +213,13 @@ fn input(mut state:NonSendMut<Client>){
  if s.in_build {
      c.attack=false;c.hold=false;c.drop=false;
      if s.grab {
-         if let Some(i)=s.actual.at(s.id){s.sandbox.input(&mut s.actual.p[i],*c);}
+         if let Some(i)=s.actual.at(s.id){
+             let h=&mut s.actual.p[i];
+             // Start the ray at the same sub-tick eye that drew the last preview.
+             let eye=s.visible.get(s.id).filter(|v|v.build_mode && v.pos.distance(h.pos)<0.15)
+                 .map_or_else(||h.eye(),Hero::eye);
+             s.sandbox.input(h,eye,*c);
+         }
      } else {s.sandbox.cancel_action();}
  }
 }
@@ -328,7 +334,7 @@ fn render(mut state:NonSendMut<Client>){
  s.gfx.showcase(s.skin,s.mode,now as f32);
  let before=s.panel;
  let event=s.ui.menu(&s.name,s.skin,&mut s.mode,s.settings.difficulty,s.settings.launch,before==Panel::Home);
- if before==Panel::Home{s.settings.sprint_button(&s.ui,981.,594.,s.smoke)}
+ if before==Panel::Home{s.settings.sprint_button(&s.ui,993.,594.,245.,s.smoke)}
  if event!=0&&!s.silent{audio::cue(0)}
  match event{
  1=>s.solo(true),2=>s.solo(false),3=>s.host_room(),18=>s.enter_build(),4|17=>{s.panel=if event==4{Panel::Connect}else{Panel::Lan};s.buf.clear();s.error.clear();clear_input_queue()},
@@ -356,7 +362,7 @@ fn render(mut state:NonSendMut<Client>){
  u.rect(360.,327.,560.,1.,0x6b5946);
  let rows=[("Move and aim","WASD and mouse"),("Auto-run toggle","N / pause menu"),("Mouse sensitivity","- / +"),("Sprint / sneak",if s.settings.view().sprint_j{"J, Ctrl or double W / Shift"}else{"Ctrl or double W / Shift"}),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","Equip rod, right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players / invite","F / P / I"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
  for (i,(a,b)) in rows.iter().enumerate(){let y=344.+i as f32*18.;u.text(a,366.,y,17.,CREAM,false);u.text(b,638.,y,17.,0xd2bd9b,false)}
- s.settings.sprint_button(u,360.,644.,s.smoke);
+ s.settings.sprint_button(u,360.,644.,268.,s.smoke);
  if u.button("Back",652.,644.,268.,40.,true){s.home()}
  }else if before==Panel::Wait{
      s.ui.label(if s.host.as_ref().is_some_and(net::Host::is_online){"Opening internet room…"}else{"Connecting…"},640.,340.,47.,GOLD);
@@ -395,7 +401,7 @@ fn render(mut state:NonSendMut<Client>){
  u.frame(x-74.,y-18.,148.,32.,NIGHT,0x5e7292);u.label(&p.name,x,y-2.,23.,GOLD);
  }
  if s.in_build {
-     s.sandbox.hud(u,&me,s.autorun);
+     s.sandbox.hud(u,&me,s.autorun,s.settings.auto_sprint);
  }else if let Some(step)=me.course {
      u.trail_hud(&me,step,s.autorun,s.settings.auto_sprint);
  }else{
@@ -420,10 +426,10 @@ fn render(mut state:NonSendMut<Client>){
  u.duel_hud(&hud,s.visible.get(me.enemy),key);
  if s.autorun&&me.result==0{u.label("N   AUTO-RUN",640.,575.,17.,GOLD)}
  }
- if s.settings.auto_sprint && me.result==0 && s.panel==Panel::None {
+ if !s.in_build && (s.settings.auto_sprint || (lobby && me.course.is_none())) && me.result==0 && s.panel==Panel::None {
      let (x,y)=if lobby{(534.,81.)}else{(26.,26.)};
      u.shade(x,y,212.,30.,NIGHT,0.86,0.51,false);
-     u.label(if me.running{"Z    AUTO-SPRINT   /   SPRINTING"}else{"Z    AUTO-SPRINT ON"},x+106.,y+15.,15.,GOLD);
+     u.label(if !s.settings.auto_sprint{"Z    AUTO-SPRINT OFF"}else if me.running{"Z    AUTO-SPRINT   /   SPRINTING"}else{"Z    AUTO-SPRINT ON"},x+106.,y+15.,15.,GOLD);
  }
  if s.view!=2{u.reticle(&me,s.visible.get(me.enemy));}
  if s.panel==Panel::Share&&me.invite==0&&me.result==0{s.share_panel(now);return}
@@ -477,7 +483,7 @@ fn render(mut state:NonSendMut<Client>){
  }else{
      u.label(if s.in_build{"Right click   Place      Left click   Break      Shift   Sneak"}else if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
  }
- s.settings.sprint_button(u,360.,382.,s.smoke);
+ s.settings.sprint_button(u,360.,382.,268.,s.smoke);
  if u.button(if s.autorun{"Auto-run ON   [N]"}else{"Auto-run OFF   [N]"},652.,382.,268.,40.,s.autorun){s.autorun=!s.autorun}
  else if lobby&&s.hosting_room()&&u.button("Invite friends",446.,432.,388.,48.,true){s.panel=Panel::Share;s.until=0.}
  else if !(lobby&&s.hosting_room())&&u.button("Resume",446.,432.,388.,48.,true){s.panel=Panel::None}
@@ -646,7 +652,13 @@ fn main(){
  if frame==239{get_screen_data().export_png("test-join.png");s.solo(false);}
  if frame==241{s.panel=Panel::Share}
  if frame==242{get_screen_data().export_png("test-invite.png");s.home();s.enter_build();}
- if frame==245{get_screen_data().export_png("test-build.png");break
+ if frame==245{
+     get_screen_data().export_png("test-build.png");
+     let mut h=s.actual.p[0].clone();
+     s.sandbox.bridge_preview(&mut h);
+     s.controls=h.input;s.actual.p[0]=h;s.view=1;
+ }
+ if frame==252{get_screen_data().export_png("test-bridge.png");break
  }
  s.smoke_frame=frame+1;
  frame+=1
