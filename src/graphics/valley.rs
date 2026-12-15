@@ -104,6 +104,25 @@ fn land(min_r: f32, max_r: f32) -> Mesh {
     }
     m
 }
+fn clearing(texture: Texture2D) -> Mesh {
+    let mut m = Mesh {
+        vertices: Vec::with_capacity(A + 2),
+        indices: Vec::with_capacity(A * 3),
+        texture: Some(texture),
+    };
+    let center = vec3(0., 0.22, 0.);
+    m.vertices.push(vertex(center, vec2(0., 0.), WHITE, Y));
+    for j in 0..A {
+        let a = TAU * j as f32 / A as f32;
+        let p = vec3(23.5 * a.sin(), 0.22, 23.5 * a.cos());
+        m.vertices.push(vertex(p, vec2(p.x, p.z) * 0.026, WHITE, Y));
+    }
+    for j in 0..A {
+        m.indices
+            .extend_from_slice(&[0, 1 + j as u16, 1 + ((j + 1) % A) as u16]);
+    }
+    m
+}
 fn tri(m: &mut Mesh, a: Vec3, b: Vec3, c: Vec3, tint: Color) {
     let n = (b - a).cross(c - a).normalize_or_zero();
     let k = m.vertices.len() as u16;
@@ -216,7 +235,7 @@ fn forest() -> Vec<Mesh> {
     meshes
 }
 pub(super) struct Valley {
-    ground: Vec<Mesh>,
+    clearing: Mesh,
     outer: Vec<Mesh>,
     forest: Vec<Mesh>,
     material: Option<Material>,
@@ -306,27 +325,26 @@ impl Valley {
         lake.indices.extend_from_slice(&[0, 2, 1, 0, 3, 2]);
         forest_meshes.push(lake);
         let forest = forest_meshes.into_iter().flat_map(split_mesh).collect();
+        let clearing = clearing(grass.clone());
         Self {
             material: mat.ok(),
             _grass: grass,
             _rock: rock,
-            ground: split_mesh(land(0., 144.)),
+            clearing,
             outer: split_mesh(land(23.5, 144.)),
             forest,
         }
     }
     pub(super) fn draw(&self, camera: &Camera3D, inner_landscape: bool) {
+        if inner_landscape {
+            gl_use_default_material();
+            draw_mesh(&self.clearing);
+        }
         let Some(m) = &self.material else { return };
         m.set_uniform("CamPos", camera.position);
         gl_use_material(m);
-        if inner_landscape {
-            for mesh in &self.ground {
-                draw_mesh(mesh);
-            }
-        } else {
-            for mesh in &self.outer {
-                draw_mesh(mesh);
-            }
+        for mesh in &self.outer {
+            draw_mesh(mesh);
         }
         for mesh in &self.forest {
             draw_mesh(mesh);
