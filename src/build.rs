@@ -330,7 +330,7 @@ impl Sandbox {
         let material = [3., 4., 5.][self.selected.min(2) as usize];
         g.masonry(
             anchor + rotation * vec3(0., 0.17, -0.12),
-            vec3(0.22, 0.22, 0.22),
+            vec3(0.14, 0.14, 0.14),
             rotation,
             material,
             0.96,

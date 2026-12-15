@@ -180,7 +180,7 @@ fn forest() -> Vec<Mesh> {
 }
 pub(super) struct Valley {
     ground: Mesh,
-    inner: Mesh,
+    outer: Mesh,
     forest: Vec<Mesh>,
     material: Option<Material>,
     _grass: Texture2D,
@@ -272,8 +272,8 @@ impl Valley {
             material: mat.ok(),
             _grass: grass,
             _rock: rock,
-            ground: land(23.5, 144.),
-            inner: land(0., 23.5),
+            ground: land(0., 144.),
+            outer: land(23.5, 144.),
             forest,
         }
     }
@@ -282,9 +282,10 @@ impl Valley {
         m.set_uniform("CamPos", camera.position);
         gl_use_material(m);
         if inner_landscape {
-            draw_mesh(&self.inner);
+            draw_mesh(&self.ground);
+        } else {
+            draw_mesh(&self.outer);
         }
-        draw_mesh(&self.ground);
         for tree in &self.forest {
             draw_mesh(tree);
         }
