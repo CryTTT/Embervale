@@ -528,6 +528,14 @@ impl Graphics{
  self.shadows.end();
  self.toon.silhouettes(self.shadows.texture(),deck);
  self.sky.draw(&cam,time);
+ // The panorama is rendered as a full-screen clip-space quad. Empty its
+ // depth writes before drawing the actual 3D valley, or distant terrain is
+ // rejected as though it were behind the sky plane.
+ unsafe {
+     let mut gl = get_internal_gl();
+     gl.flush();
+     gl.quad_context.clear(None, Some(1.0), None);
+ }
  set_camera(&cam);
  self.valley.draw(&cam,building.is_some());
  self.toon.begin(cam.position,time,true);

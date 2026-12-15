@@ -104,18 +104,19 @@ fn land(min_r: f32, max_r: f32) -> Mesh {
     }
     m
 }
-fn clearing(texture: Texture2D) -> Mesh {
+fn clearing() -> Mesh {
     let mut m = Mesh {
         vertices: Vec::with_capacity(A + 2),
         indices: Vec::with_capacity(A * 3),
-        texture: Some(texture),
+        texture: None,
     };
-    let center = vec3(0., 0.22, 0.);
-    m.vertices.push(vertex(center, vec2(0., 0.), WHITE, Y));
+    let center = vec3(0., 4.96, 0.);
+    let probe = Color::new(0.18, 0.95, 0.22, 1.);
+    m.vertices.push(vertex(center, vec2(0., 0.), probe, Y));
     for j in 0..A {
         let a = TAU * j as f32 / A as f32;
-        let p = vec3(23.5 * a.sin(), 0.22, 23.5 * a.cos());
-        m.vertices.push(vertex(p, vec2(p.x, p.z) * 0.026, WHITE, Y));
+        let p = vec3(23.5 * a.sin(), 4.96, 23.5 * a.cos());
+        m.vertices.push(vertex(p, vec2(p.x, p.z) * 0.026, probe, Y));
     }
     for j in 0..A {
         m.indices
@@ -325,7 +326,7 @@ impl Valley {
         lake.indices.extend_from_slice(&[0, 2, 1, 0, 3, 2]);
         forest_meshes.push(lake);
         let forest = forest_meshes.into_iter().flat_map(split_mesh).collect();
-        let clearing = clearing(grass.clone());
+        let clearing = clearing();
         Self {
             material: mat.ok(),
             _grass: grass,
@@ -336,13 +337,14 @@ impl Valley {
         }
     }
     pub(super) fn draw(&self, camera: &Camera3D, inner_landscape: bool) {
-        if inner_landscape {
-            gl_use_default_material();
-            draw_mesh(&self.clearing);
-        }
         let Some(m) = &self.material else { return };
         m.set_uniform("CamPos", camera.position);
         gl_use_material(m);
+        if inner_landscape {
+            gl_use_default_material();
+            draw_mesh(&self.clearing);
+            gl_use_material(m);
+        }
         for mesh in &self.outer {
             draw_mesh(mesh);
         }
