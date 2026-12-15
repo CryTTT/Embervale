@@ -556,7 +556,7 @@ fn main(){
  if args.iter().any(|v|v=="--network-test"){net::check();return}
  if args.iter().any(|v|v=="--internet-test"){net::check_internet(true);return}
  if args.iter().any(|v|v=="--online-test"){net::check_internet(false);return}
- if args.iter().any(|v|v=="--server"){let (_,keep)=net::host(net::PORT,if args.iter().any(|v|v=="--classic-kb"){Launch::Classic}else{Launch::Low}).expect("Port unavailable");let _keep=keep;loop{std::thread::park()}}
+ if args.iter().any(|v|v=="--server"){let launch=if args.iter().any(|v|v=="--low-kb"){Launch::Low}else{Launch::Classic};let (_,keep)=net::host(net::PORT,launch).expect("Port unavailable");let _keep=keep;loop{std::thread::park()}}
  let motion_review=args.iter().any(|v|v=="--motion-review");
  let capture=motion_review||args.iter().any(|v|v=="--capture-demo");
  let playtest=capture||args.iter().any(|v|v=="--benchmark");

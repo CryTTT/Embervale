@@ -108,7 +108,7 @@ impl Default for Settings {
             auto_sprint: false,
             hotbars: crate::hotbar::Layouts::default(),
             custom: View::default(),
-            launch: Launch::Low,
+            launch: Launch::Classic,
             difficulty: Difficulty::default(),
             matched: None,
             use_match: false,

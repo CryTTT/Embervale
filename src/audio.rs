@@ -6,6 +6,7 @@ use std::f32::consts::TAU;
 const EFFECTS: usize = 18;
 const RATE: u32 = 44100;
 const VARIANTS: usize = 4;
+const SWORD_SWING_GAIN: f32 = 0.02;
 const SOURCES: [&[u8]; EFFECTS] = [
     include_bytes!("../assets/audio/ui_click.wav"),
     include_bytes!("../assets/audio/sword_swing.wav"),
@@ -152,7 +153,7 @@ fn footsteps(p: &Hero, prev: &Hero, pan: f32, volume: f32, events: &mut Vec<Cue>
         events.push(Cue::spatial(3, pan, volume));
     }
     if p.attack > prev.attack + 0.01 {
-        events.push(Cue::spatial(1, pan, 0.05 * volume));
+        events.push(Cue::spatial(1, pan, SWORD_SWING_GAIN * volume));
     }
 }
 
@@ -165,9 +166,8 @@ pub fn collect(w: &World, prev: &World, id: u32, out: &mut Vec<Cue>) {
         return;
     }
     footsteps(p, old, 0., 0.76, out);
-    if p.vel.y > 7. && old.vel.y <= 0. && p.flash == 0. && p.impact_time <= 0. {
-        out.push(Cue::new(4))
-    }
+    // Vanilla 1.8.9's player jump path does not play a jump sound. The
+    // supplied jump cue stays in the bank for future non-player uses.
     if p.result != 0 {
         out.push(Cue::spatial(if p.result == 1 { 5 } else { 6 }, 0., 0.53))
     }

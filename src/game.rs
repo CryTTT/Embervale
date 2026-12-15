@@ -21,13 +21,12 @@ const SPRINT:f32=1.3*WALK;
 pub const REACH:f32=3.0;
 pub const PLAYER_HALF_WIDTH:f32=0.3;
 pub const PLAYER_HEIGHT:f32=1.8;
-const SELECTION_BORDER:f32=0.1;
 const COMBAT_TICK:f32=1./20.;
 const LOW_IMPULSE:f32=0.17/COMBAT_TICK;
 #[derive(Clone,Copy,Default,Debug,Serialize,Deserialize,PartialEq,Eq)]
 pub enum Launch {
-    #[default]
     Low,
+    #[default]
     Classic,
 }
 impl Launch {
@@ -252,9 +251,9 @@ impl Hero{
      if self.bot && (target.pos-self.pos).xz().length_squared()>self.level.melee_limit().powi(2){return None}
      let origin=self.eye()-target.pos;
      let ray=look(yaw,pitch);
-     let side=PLAYER_HALF_WIDTH+SELECTION_BORDER;
-     let min=vec3(-side,-SELECTION_BORDER,-side);
-     let max=vec3(side,PLAYER_HEIGHT+SELECTION_BORDER,side);
+     let side=PLAYER_HALF_WIDTH;
+     let min=vec3(-side,0.,-side);
+     let max=vec3(side,PLAYER_HEIGHT,side);
      let (mut near,mut far)=(0.0_f32,REACH);
      for axis in 0..3 {
          if ray[axis].abs()<1e-6 {
@@ -759,9 +758,9 @@ mod tests {
     #[test]
     fn selection_box_respects_aim_pitch_and_three_metre_reach() {
         let mut w=close_duel();
-        w.p[1].pos.z=-3.39;
+        w.p[1].pos.z=-3.29;
         assert!(w.p[0].reaches(&w.p[1]));
-        w.p[1].pos.z=-3.41;
+        w.p[1].pos.z=-3.31;
         assert!(!w.p[0].reaches(&w.p[1]));
         w.p[1].pos=vec3(0.41,0.,-2.);
         assert!(!w.p[0].reaches(&w.p[1]));
@@ -774,7 +773,7 @@ mod tests {
     fn live_contacts_use_ray_entry_for_moving_pairs_in_both_directions(){
         for angle in [0.0f32,0.52,0.785,1.29,2.42,-2.5] {
             let axis=forward(angle);
-            let edge=REACH+(PLAYER_HALF_WIDTH+SELECTION_BORDER)/axis.xz().abs().max_element();
+            let edge=REACH+PLAYER_HALF_WIDTH/axis.xz().abs().max_element();
             for sign in [-1.,1.] {
                 for reverse in [false,true] {
                     let mut w=close_duel();
@@ -801,17 +800,17 @@ mod tests {
         }
     }
     #[test]
-    fn guard_and_crouch_do_not_change_the_pick_border(){
+    fn guard_and_crouch_keep_the_vanilla_selection_box(){
         let mut w=close_duel();
-        w.p[1].pos.z=-3.38;
+        w.p[1].pos.z=-3.15;
         w.p[1].low=0.24;
         w.p[1].blocking=true;
         assert!((w.p[1].eye().y-1.54).abs()<1e-5);
-        w.p[0].input=Input{pitch:0.061,attack:true,..Default::default()};
+        w.p[0].input=Input{pitch:0.05,attack:true,..Default::default()};
         w.p[1].input=Input{shift:true,hold:true,..Default::default()};
         w.update(STEP);
         assert_eq!(w.p[1].contact.unwrap().kind,Kind::Guard);
-        assert_eq!(w.p[1].score.received,Some((Kind::Strike,299)));
+        assert_eq!(w.p[1].score.received,Some((Kind::Strike,285)));
     }
 
     #[test]
