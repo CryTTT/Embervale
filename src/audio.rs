@@ -1,11 +1,70 @@
-//! Original PCM effects. A shared event list feeds live play and captured rounds.
+//! Embedded PCM effects. A shared event list feeds live play and captured rounds.
 mod mixer;
 use crate::game::{forward, Hero, Kind, World};
 pub use mixer::{open, play, probe, Cue};
-use std::f32::consts::TAU;
 const EFFECTS: usize = 18;
 const RATE: u32 = 44100;
 const VARIANTS: usize = 4;
+const SOURCES: [&[u8]; EFFECTS] = [
+    include_bytes!("../assets/audio/ui_click.wav"),
+    include_bytes!("../assets/audio/sword_swing.wav"),
+    include_bytes!("../assets/audio/sword_hit.wav"),
+    include_bytes!("../assets/audio/bow_release.wav"),
+    include_bytes!("../assets/audio/jump.wav"),
+    include_bytes!("../assets/audio/victory.wav"),
+    include_bytes!("../assets/audio/defeat.wav"),
+    include_bytes!("../assets/audio/player_hit.wav"),
+    include_bytes!("../assets/audio/guard_parry.wav"),
+    include_bytes!("../assets/audio/clash_spark.wav"),
+    include_bytes!("../assets/audio/critical_hit.wav"),
+    include_bytes!("../assets/audio/arrow_impact.wav"),
+    include_bytes!("../assets/audio/footstep.wav"),
+    include_bytes!("../assets/audio/landing.wav"),
+    include_bytes!("../assets/audio/place_stone.wav"),
+    include_bytes!("../assets/audio/place_wood.wav"),
+    include_bytes!("../assets/audio/place_rope.wav"),
+    include_bytes!("../assets/audio/remove_block.wav"),
+];
+
+fn pcm_wav(bytes: &[u8]) -> Vec<i16> {
+    assert!(bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE");
+    let mut channels = 0usize;
+    let mut rate = 0u32;
+    let mut format = 0u16;
+    let mut bits = 0u16;
+    let mut pcm = None;
+    let mut offset = 12usize;
+    while offset + 8 <= bytes.len() {
+        let size = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        let start = offset + 8;
+        let end = start.saturating_add(size).min(bytes.len());
+        if &bytes[offset..offset + 4] == b"fmt " && size >= 16 && end >= start + 16 {
+            format = u16::from_le_bytes(bytes[start..start + 2].try_into().unwrap());
+            channels = u16::from_le_bytes(bytes[start + 2..start + 4].try_into().unwrap()) as usize;
+            rate = u32::from_le_bytes(bytes[start + 4..start + 8].try_into().unwrap());
+            bits = u16::from_le_bytes(bytes[start + 14..start + 16].try_into().unwrap());
+        } else if &bytes[offset..offset + 4] == b"data" {
+            pcm = Some(&bytes[start..end]);
+        }
+        offset = start.saturating_add(size).saturating_add(size & 1);
+    }
+    assert_eq!(format, 1, "sound must be uncompressed PCM");
+    assert_eq!(bits, 16, "sound must use 16-bit PCM");
+    assert_eq!(rate, RATE, "sound must be 44.1 kHz");
+    assert!(channels > 0);
+    let stride = channels * 2;
+    pcm.expect("WAV has no data chunk")
+        .chunks_exact(stride)
+        .map(|frame| {
+            let sum: i32 = frame
+                .chunks_exact(2)
+                .map(|sample| i16::from_le_bytes([sample[0], sample[1]]) as i32)
+                .sum();
+            (sum / channels as i32) as i16
+        })
+        .collect()
+}
+
 fn wav(pcm: &[i16], channels: u32) -> Vec<u8> {
     let bytes = pcm.len() as u32 * 2;
     let mut out = b"RIFF".to_vec();
@@ -28,108 +87,19 @@ fn wav(pcm: &[i16], channels: u32) -> Vec<u8> {
     out
 }
 fn sample(id: usize, variant: usize) -> Vec<i16> {
-    let durations: [f32; EFFECTS] = [
-        0.10, 0.14, 0.155, 0.16, 0.12, 0.42, 0.32, 0.18, 0.16, 0.145, 0.225, 0.195, 0.195, 0.25,
-        0.16, 0.155, 0.185, 0.19,
-    ];
-    let secs = durations[id];
-    let n = (secs * RATE as f32) as usize;
-    let mut seed = 73737u32 + variant as u32 * 977 + id as u32;
-    let pitch = [1., 0.938, 1.045, 0.976][variant];
-    let (mut bass, mut mid, mut high) = (0., 0., 0.);
-    (0..n)
+    let source = pcm_wav(SOURCES[id]);
+    let pitch = [1., 0.96, 1.04, 0.985][variant % VARIANTS];
+    if pitch == 1. {
+        return source;
+    }
+    let length = (source.len() as f32 / pitch) as usize;
+    (0..length)
         .map(|i| {
-            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-            let noise = seed as i32 as f32 / i32::MAX as f32;
-            bass += 0.055 * (noise - bass);
-            mid += 0.13 * (noise - mid);
-            high += 0.21 * (noise - high);
-            let t = i as f32 / RATE as f32;
-            let x = t * pitch;
-            let ring = |hz: f32, decay: f32| (TAU * hz * x).sin() * (-decay * x).exp();
-            let transient = (1. - (-920. * t).exp()) * ((secs - t) * 175.).min(1.);
-            let rustle = mid - bass;
-            let v = match id {
-                1 => rustle * 0.49 * (t / secs * std::f32::consts::PI).sin().powi(2),
-                2 | 7 | 8 => {
-                    let snap = (high - mid) * 0.64 * (-210. * x).exp();
-                    let grain = (rustle * 0.84 + bass * 1.4) * (-48. * x).exp();
-                    let body =
-                        0.24 * ring(172., 49.) + 0.13 * ring(284., 69.) + 0.12 * ring(107., 38.);
-                    match id {
-                        7 => 0.36 * (body + grain) + 0.027 * ring(402., 42.),
-                        8 => {
-                            0.40 * (0.42 * snap + grain)
-                                + 0.08 * ring(392., 52.)
-                                + 0.026 * ring(723., 47.)
-                        }
-                        _ => {
-                            0.44 * body
-                                + 0.53 * grain
-                                + 0.36 * snap
-                                + 0.036 * ring(512., 76.)
-                                + 0.017 * ring(806., 84.)
-                        }
-                    }
-                }
-                3 => 0.11 * ring(291., 35.) + 0.45 * rustle * (-27. * t).exp(),
-                4 => 0.65 * bass * (-32. * t).exp() + 0.06 * ring(108., 48.),
-                5 => 0.11 * ring(440., 10.) + 0.09 * ring(660., 9.) + 0.048 * ring(880., 7.),
-                6 => 0.09 * ring(196., 11.) + 0.06 * ring(294., 12.),
-                9 => {
-                    0.13 * ring(320., 48.)
-                        + 0.06 * ring(618., 42.)
-                        + rustle * 0.62 * (-34. * x).exp()
-                }
-                10 => {
-                    0.23 * ring(135., 26.)
-                        + 0.14 * ring(222., 38.)
-                        + 0.035 * ring(603., 49.)
-                        + (rustle * 0.49 + bass * 1.05) * (-47. * x).exp()
-                }
-                11 => {
-                    0.17 * ring(203., 39.)
-                        + 0.07 * ring(359., 44.)
-                        + 0.04 * ring(548., 57.)
-                        + (rustle * 0.55 + bass) * (-59. * x).exp()
-                }
-                12 | 13 => {
-                    let heel = if id == 12 { 1. } else { 1.42 };
-                    let grit = (-(x - 0.066).abs() * 66.).exp();
-                    heel * (0.17 * ring(86., 38.)
-                        + 0.09 * ring(160., 52.)
-                        + bass * 1.2 * (-39. * x).exp())
-                        + 0.19 * rustle * (-23. * x).exp()
-                        + grit * (0.32 * bass + 0.12 * rustle)
-                }
-                // Stone clack, hollow timber knock and a muted rope lashing.
-                14 => {
-                    0.22 * ring(122., 41.)
-                        + 0.09 * ring(438., 42.)
-                        + 0.066 * ring(936., 68.)
-                        + (0.84 * rustle + bass) * (-59. * x).exp()
-                }
-                15 => {
-                    0.24 * ring(164., 35.)
-                        + 0.125 * ring(362., 46.)
-                        + 0.07 * ring(688., 61.)
-                        + 0.6 * rustle * (-81. * x).exp()
-                }
-                16 => {
-                    0.16 * ring(131., 38.)
-                        + 0.075 * ring(315., 52.)
-                        + 0.64 * bass * (-32. * x).exp()
-                        + 0.14 * rustle * (-17. * x).exp()
-                }
-                17 => {
-                    let crunch = (-40. * x).exp()
-                        + 0.55 * (-95. * (x - 0.04).abs()).exp()
-                        + 0.27 * (-58. * (x - 0.091).abs()).exp();
-                    0.16 * ring(97., 43.) + (rustle * 0.66 + bass * 1.06) * crunch
-                }
-                _ => 0.08 * ring(495., 50.) + 0.06 * ring(743., 60.),
-            };
-            (v.tanh() * transient * 14500.) as i16
+            let position = i as f32 * pitch;
+            let a = (position as usize).min(source.len() - 1);
+            let b = (a + 1).min(source.len() - 1);
+            let fraction = position - a as f32;
+            (source[a] as f32 * (1. - fraction) + source[b] as f32 * fraction) as i16
         })
         .collect()
 }
