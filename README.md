@@ -13,7 +13,7 @@ Open **Embervale.exe** and check the build number next to Quit. Choose a duel mo
 | Action | Input |
 | --- | --- |
 | Move and aim | WASD and mouse |
-| Toggle auto-run | N. Automatically moves and sprints forward until toggled off. S temporarily overrides it. |
+| Toggle auto-run | Press N in play or on pause. S backs up and W + S stops. Releasing both resumes the run. Respawning, switching activities or starting a round clears it. |
 | Sprint | Hold left Ctrl with W or tap W twice. Imported profiles with J bound to sprint also accept J. |
 | Sneak and jump | Left Shift and Space |
 | Attack | Left click |
@@ -107,6 +107,8 @@ The original courtyard is modeled in Rust. Environment textures use [Stone Floor
 The game uses Mixamo characters and animation clips. Adobe's [Mixamo FAQ](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html) describes permitted use in personal, commercial and nonprofit projects. Keep the asset downloads for your own build. Font attributions and Rust dependency licenses are included in the Windows ZIP under Licenses. The repository's root assets include the font license files.
 
 ## Build the full character pack
+
+On a machine using the portable Windows GNU toolchain in this project's parent folder, run `. .\tools\Use-WorkspaceRust.ps1` from the repository in each new PowerShell session before using Cargo or Publish-Game. This loads the matching Rust, MinGW and import libraries just for that shell. If you use an installed Rust toolchain, skip this step.
 
 A checkout without local rig files can still compile, but it uses the procedural fallback characters. The released ZIP includes four skinned actors and ten animation clips, already baked into its executable. The GitHub source archive omits Mixamo character files and the locally generated rig pack. This keeps these asset downloads out of the repository.
 

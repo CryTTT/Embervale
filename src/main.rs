@@ -52,6 +52,19 @@ impl Client{
  self.panel=Panel::None;
  }
 }
+fn forward_axis(w:bool,s:bool,autorun:bool)->f32 {
+    if w||s { (w as i8 - s as i8) as f32 } else { autorun as u8 as f32 }
+}
+#[test]
+fn manual_movement_overrides_run_until_both_keys_are_up(){
+    assert_eq!(forward_axis(false,false,true),1.);
+    assert_eq!(forward_axis(false,false,false),0.);
+    for run in [false,true] {
+        assert_eq!(forward_axis(true,true,run),0.);
+        assert_eq!(forward_axis(false,true,run),-1.);
+        assert_eq!(forward_axis(true,false,run),1.);
+    }
+}
 fn input(mut state:NonSendMut<Client>){
  let s=&mut *state;
  s.dt=if s.smoke{1./60.}else{get_frame_time().clamp(0.0001,0.1)};s.ui.resize();
@@ -73,6 +86,9 @@ fn input(mut state:NonSendMut<Client>){
  let restart=me.result==0 && s.visible.get(s.id).is_some_and(|p|p.result!=0);
  let relocated=s.prev_spawn!=me.respawns;
  if me.enemy!=s.prev_enemy || restart || relocated{
+ let joining=s.prev_enemy==u32::MAX;
+ s.autorun=false;
+ s.until=0.;
  s.controls=Input{yaw:me.yaw,pitch:me.pitch,..Default::default()};s.prev_enemy=me.enemy;s.prev_spawn=me.respawns;
  if let Some(i)=me.course {
      let (yaw,pitch)=course::facing(i);
@@ -81,7 +97,7 @@ fn input(mut state:NonSendMut<Client>){
      s.controls.yaw=me.id as f32*2.4+std::f32::consts::PI;s.controls.pitch=-0.06;
  }
  s.panel=if me.enemy==0 && me.result==0 && s.host.as_ref().is_some_and(net::Host::is_online)
-     &&s.prev_enemy==u32::MAX {Panel::Share}else{Panel::None};
+     &&joining {Panel::Share}else{Panel::None};
  s.mode=if me.enemy!=0{me.mode}else{s.mode};s.mouse.reset();s.acc=0.;s.fov=0.;s.last_w=-1.;s.local_swing=0.;
  }
  if me.result!=0{s.panel=Panel::None}
@@ -89,9 +105,12 @@ fn input(mut state:NonSendMut<Client>){
  if me.invite!=0{s.cmd(Cmd::Decline)}
  else if s.panel==Panel::None{s.panel=Panel::Pause}else{s.panel=Panel::None}
  }
+ if matches!(s.panel,Panel::None|Panel::Pause)&&me.invite==0&&me.result==0&&is_key_pressed(K::N){
+     s.autorun=!s.autorun;
+     if s.panel==Panel::None{s.tell(if s.autorun{"Auto-run on"}else{"Auto-run off"})}
+ }
  if s.panel==Panel::None&&me.invite==0&&me.result==0{
- if is_key_pressed(K::N){s.autorun=!s.autorun;s.tell(if s.autorun{"Auto-run on"}else{"Auto-run off"})}
- else if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
+ if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
  else if is_key_pressed(K::E){s.panel=Panel::Inventory}
  else if me.enemy==0&&s.hosting_room()&&is_key_pressed(K::I){s.panel=Panel::Share;s.until=0.}
  else if me.enemy==0&&is_key_pressed(K::P){s.panel=Panel::Players}
@@ -136,7 +155,7 @@ fn input(mut state:NonSendMut<Client>){
  let axis=|a,b|is_key_down(a) as i32 as f32-is_key_down(b) as i32 as f32;
  let keyboard=vec2(axis(K::Right,K::Left)*2.5,axis(K::Up,K::Down)*1.92);
  aim::turn(c,delta,view.radians_per_count(),keyboard*s.dt);
- let manual_z=axis(K::W,K::S);c.z=if manual_z.abs()>0.{manual_z}else if s.autorun{1.}else{0.};c.x=axis(K::D,K::A);
+ c.z=forward_axis(is_key_down(K::W),is_key_down(K::S),s.autorun);c.x=axis(K::D,K::A);
  if is_key_pressed(K::W){c.tapped=get_time()-s.last_w<0.35;s.last_w=if c.tapped{-1.}else{get_time()}}
  c.sprint=is_key_down(K::LeftControl)||(view.sprint_j&&is_key_down(K::J))||(s.autorun&&c.z>0.8);c.shift=is_key_down(K::LeftShift);
  c.jump|=is_key_pressed(K::Space)||is_key_down(K::Space);c.attack|=is_mouse_button_pressed(MouseButton::Left)||(!view.sprint_j&&is_key_pressed(K::J));
@@ -319,6 +338,7 @@ fn render(mut state:NonSendMut<Client>){
  u.label(if me.course.is_some(){if s.autorun{"N   Auto-run ON      Space   Jump      Follow the arrows to gold gates"}else{"Ctrl + W   Sprint      N   Auto-run OFF      Space   Jump      Follow gold gates"}}else if s.net.is_some(){if s.autorun{"N   Auto-run ON     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}else{"N   Auto-run OFF     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}}else{if s.autorun{"WASD   Move     N   Auto-run ON     Space   Jump     V   Camera     Esc   Menu"}else{"WASD   Move     N   Auto-run OFF     Space   Jump     V   Camera     Esc   Menu"}},640.,671.,23.,CREAM);
  }else{
  u.duel_hud(&me,s.visible.get(me.enemy),s.controls.slot);
+ if s.autorun&&me.result==0{u.label("N   AUTO-RUN",640.,575.,17.,GOLD)}
  }
  if s.view!=2{u.reticle(s.visible.get(me.enemy));}
  if s.panel==Panel::Share&&me.invite==0&&me.result==0{s.share_panel(now);return}

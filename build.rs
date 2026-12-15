@@ -66,6 +66,7 @@ END
 }
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=EMBER_LIBS");
     if let Ok(path) = env::var("EMBER_LIBS") {
         println!("cargo:rustc-link-search=native={path}");
     }
