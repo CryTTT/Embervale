@@ -65,22 +65,19 @@ impl Ui {
             } else if enemy.bot && me.result == 0 {
                 use crate::game::Kind;
                 let right = 1280. - left - 52.;
-                let (item, distance) = match me.score.received {
-                    Some((Kind::Rod, _)) => ("Rod interrupt", None),
-                    Some((Kind::Arrow, _)) => ("Arrow", None),
-                    Some((Kind::Critical, d)) => ("Critical", Some(d)),
-                    Some((_, d)) => ("Sword", Some(d)),
-                    None => ("", None),
+                let readout = |hit:Option<(Kind,u16)>| match hit {
+                    Some((Kind::Rod,_))=>"Rod".to_string(),
+                    Some((Kind::Arrow,_))=>"Arrow".to_string(),
+                    Some((_,cm))=>format!("{:.2} m",cm as f32/100.),
+                    None=>"-".to_string(),
                 };
-                if !item.is_empty() {
-                    let text = if let Some(cm) = distance {
-                        format!("{}    {:.2} m", item, cm as f32 / 100.)
-                    } else {
-                        item.to_owned()
-                    };
-                    self.edge(right - 196., bottom - 98., 242., 73., 0x09090a, 0.76);
-                    self.label("LAST CONTACT", right - 76., bottom - 79., 14., 0xd0b998);
-                    self.label(&text, right - 76., bottom - 52., 20., CREAM);
+                if me.score.received.is_some() || enemy.score.received.is_some() {
+                    self.edge(right-195.,bottom-99.,242.,77.,0x09090a,0.76);
+                    self.label("LAST HIT    /    EYE TO TARGET",right-74.,bottom-81.,14.,0xd0b998);
+                    for (x,label,last) in [(right-133.,"You",enemy.score.received),(right-14.,"Rival",me.score.received)] {
+                        self.label(label,x,bottom-60.,15.,0xcbb896);
+                        self.label(&readout(last),x,bottom-39.,20.,CREAM);
+                    }
                 }
             }
         }

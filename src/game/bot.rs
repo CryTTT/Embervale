@@ -379,7 +379,7 @@ impl Brain {
             tuning.predict
         };
         let mut aim = off + velocity * flight * lead;
-        aim.y += 1.16 - seen.low - (1.62 - me.low);
+        aim.y += 1.16 - seen.low - (me.eye().y - me.pos.y);
         if use_bow {
             aim.y += 10. * flight * flight;
         }
@@ -915,7 +915,9 @@ mod tests {
                     let (_, cm) = w.p[0].score.received.expect("Missing reach readout");
                     let d = (w.p[0].pos - w.p[1].pos).xz().length();
                     assert!(d <= level.melee_limit() + 0.0001 && d < REACH);
-                    assert!((d * 100. - cm as f32).abs() <= 0.51);
+                    let hit=w.p[0].contact.expect("confirmed impact");
+                    let ray=w.p[1].eye().distance(hit.point);
+                    assert!(ray<=REACH && (ray*100.-cm as f32).abs()<=0.51);
                     assert!(
                         shown + STEP >= level.tell(),
                         "{level:?} hit before windup {shown}"

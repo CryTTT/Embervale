@@ -41,7 +41,7 @@ Classic starts with **1** for the sword, **2** for the fishing rod and **3** for
 | Veteran | 2.84 m | 141 ms |
 | Pro | 2.90 m | 133 ms |
 
-Step away during the windup to make a swing miss. **Last contact** shows the last incoming sword distance or identifies a ranged hit. A rod can interrupt you from beyond sword range.
+Step away during the windup to make a swing miss. In practice, **Last hit** compares your most recent contact with the rival's. Each sword distance is measured from the attacker's eyes to the first point on the selection box at impact. The shared limit is 3.00 m. The gap between the two centres can be larger, especially after knockback. Ranged hits appear by name.
 
 Aim the crosshair at the other player. Each click tests the eye ray against their selection box within three metres. A sprint hit spends forward momentum. Holding the sprint key resumes sprinting on the next movement tick. Double-tap sprinting requires another tap after a sprint hit. Releasing and pressing W also helps control distance. The server advances movement at 120 Hz with 20 Hz reference timings. **Low lift** gives a short backward step with about 27 cm of lift and no extra launch on a midair hit. **Classic 1.8** uses stronger vertical impulses. Choose a profile before practice or hosting. The host decides in multiplayer.
 

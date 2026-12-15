@@ -20,6 +20,8 @@ const WALK:f32=GROUND_ACCEL*INPUT_SCALE/((1.-GROUND_DRAG)*COMBAT_TICK);
 const SPRINT:f32=1.3*WALK;
 pub const REACH:f32=3.0;
 pub const PLAYER_HALF_WIDTH:f32=0.3;
+pub const PLAYER_HEIGHT:f32=1.8;
+const SELECTION_BORDER:f32=0.1;
 const COMBAT_TICK:f32=1./20.;
 const LOW_IMPULSE:f32=0.17/COMBAT_TICK;
 #[derive(Clone,Copy,Default,Debug,Serialize,Deserialize,PartialEq,Eq)]
@@ -85,7 +87,9 @@ impl Hero{
  Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),windup:0.,brain:None,jump_pending:false,airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
- pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low)}
+ // The crouch animation lowers the hips more than the eyes. It doesn't
+ // shrink the classic standing selection box.
+ pub fn eye(&self)->Vec3{self.pos+Vec3::Y*(1.62-self.low/3.)}
  pub fn weapon(&self)->u8{self.gear[self.slot]}
  pub fn walk(&mut self,dt:f32){
  let c=self.input;self.yaw=c.yaw;self.pitch=c.pitch;
@@ -191,8 +195,7 @@ impl Hero{
  }
  // Intersect the actual eye ray with the player's selection box. Looking
  // over a head or past a shoulder must miss even at point blank range.
- #[cfg(test)]
- fn reaches(&self, target:&Hero)->bool {
+ pub fn reaches(&self, target:&Hero)->bool {
      self.intersection(target,self.yaw,self.pitch).is_some()
  }
  fn intersection(&self,target:&Hero,yaw:f32,pitch:f32)->Option<Vec3> {
@@ -201,9 +204,9 @@ impl Hero{
      if self.bot && (target.pos-self.pos).xz().length_squared()>self.level.melee_limit().powi(2){return None}
      let origin=self.eye()-target.pos;
      let ray=look(yaw,pitch);
-     let side=PLAYER_HALF_WIDTH+0.1;
-     let min=vec3(-side,-0.1,-side);
-     let max=vec3(side,1.9-target.low,side);
+     let side=PLAYER_HALF_WIDTH+SELECTION_BORDER;
+     let min=vec3(-side,-SELECTION_BORDER,-side);
+     let max=vec3(side,PLAYER_HEIGHT+SELECTION_BORDER,side);
      let (mut near,mut far)=(0.0_f32,REACH);
      for axis in 0..3 {
          if ray[axis].abs()<1e-6 {
@@ -456,7 +459,7 @@ impl World{
      let target=&self.p[j];
      let end=start+velocity*dt;
      velocity.y-=16.*dt;
-     let active=if projectile_contact(start-starts[j],end-target.pos,1.87-target.low){
+     let active=if projectile_contact(start-starts[j],end-target.pos,PLAYER_HEIGHT+0.07){
          interrupts.push(Knock{target:p.enemy,heading:velocity.xz().normalize_or_zero().extend(0.).xzy(),
              damage:0,sprint:None,kind:Kind::Rod,at:end});
          None
@@ -493,9 +496,9 @@ impl World{
  // Test the entire travelled segment in target-relative space. A fast
  // projectile can cross a moving player's shoulder between fixed steps.
 
- if projectile_contact(old-starts[j],b.pos-p.pos,1.87-p.low){
+ if projectile_contact(old-starts[j],b.pos-p.pos,PLAYER_HEIGHT+0.07){
  let dir=b.v.xz().normalize_or_zero().extend(0.).xzy();
- let point=p.pos-dir*PLAYER_HALF_WIDTH+Vec3::Y*b.pos.y.clamp(0.06,1.8-p.low);
+ let point=p.pos-dir*PLAYER_HALF_WIDTH+Vec3::Y*b.pos.y.clamp(0.06,PLAYER_HEIGHT);
  hits.push(Knock{target:p.id,heading:dir,damage:b.dmg,sprint:None,kind:Kind::Arrow,at:point});return false}
  }else{return false}
  b.pos.y>0.&&b.pos.y<40.&&b.pos.xz().abs().max_element()<ARENA_LIMIT+0.7
@@ -708,6 +711,50 @@ mod tests {
         w.p[1].pos.x=0.;
         w.p[0].pitch=0.55;
         assert!(!w.p[0].reaches(&w.p[1]));
+    }
+
+    #[test]
+    fn live_contacts_use_ray_entry_for_moving_pairs_in_both_directions(){
+        for angle in [0.0f32,0.52,0.785,1.29,2.42,-2.5] {
+            let axis=forward(angle);
+            let edge=REACH+(PLAYER_HALF_WIDTH+SELECTION_BORDER)/axis.xz().abs().max_element();
+            for sign in [-1.,1.] {
+                for reverse in [false,true] {
+                    let mut w=close_duel();
+                    if reverse { w.p.swap(0,1); }
+                    w.p[0].pos=Vec3::ZERO;
+                    w.p[1].pos=axis*edge;
+                    for (i,yaw) in [angle,angle+std::f32::consts::PI].into_iter().enumerate(){
+                        let p=&mut w.p[i];
+                        p.input=Input{yaw,z:sign,attack:true,..Default::default()};
+                        p.vel=forward(yaw)*WALK*sign;
+                    }
+                    w.update(STEP);
+                    assert_eq!(w.get(3).unwrap().hp,100,"plaza bystander");
+                    for p in &w.p[..2]{
+                        assert_eq!(p.hp<100,sign>0.);
+                        if let Some((_,cm))=p.score.received {
+                            let attacker=w.get(p.enemy).unwrap();
+                            let ray=attacker.eye().distance(p.contact.unwrap().point);
+                            assert!(ray<=REACH && (ray*100.-cm as f32).abs()<=0.51);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn guard_and_crouch_do_not_change_the_pick_border(){
+        let mut w=close_duel();
+        w.p[1].pos.z=-3.38;
+        w.p[1].low=0.24;
+        w.p[1].blocking=true;
+        assert!((w.p[1].eye().y-1.54).abs()<1e-5);
+        w.p[0].input=Input{pitch:0.061,attack:true,..Default::default()};
+        w.p[1].input=Input{shift:true,hold:true,..Default::default()};
+        w.update(STEP);
+        assert_eq!(w.p[1].contact.unwrap().kind,Kind::Guard);
+        assert_eq!(w.p[1].score.received,Some((Kind::Strike,299)));
     }
 
     #[test]

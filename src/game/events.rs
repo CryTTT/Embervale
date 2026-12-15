@@ -28,8 +28,8 @@ pub struct Score {
     pub accurate: u32,
     pub interrupts: u32,
     pub longest: u16,
-    // Horizontal separation at the accepted hit. Recording a distance
-    // avoids confusing the post-impact gap with the actual attack range.
+    // Host-confirmed distance along the eye ray to the selection surface,
+    // before either avatar moves away from the point of impact.
     #[serde(default)]
     pub received: Option<(Kind, u16)>,
 }
@@ -46,7 +46,7 @@ impl World {
     pub(super) fn resolve(&mut self, hit: Knock) -> Option<(u32, u32)> {
         let i = self.at(hit.target)?;
         let attacker = self.get(self.p[i].enemy)?;
-        let range_cm = ((attacker.pos - self.p[i].pos).xz().length() * 100.).round() as u16;
+        let range_cm = (attacker.eye().distance(hit.at) * 100.).round() as u16;
         let victim = &mut self.p[i];
         let was = victim.hp;
         let vulnerable = victim.flash <= 0.;
