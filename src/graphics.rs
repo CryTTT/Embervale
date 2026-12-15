@@ -1,5 +1,6 @@
 mod choreography;
 mod action;
+mod trail;
 mod sky;
 mod keep;
 mod gear;
@@ -61,7 +62,6 @@ const RING:usize=2;
 #[cfg(not(skinned))]
 const HAT:usize=5;
 
-const COLUMN:usize=8;
 const GEM:usize=9;
 #[cfg(not(skinned))]
 const PAULDRON:usize=10;
@@ -441,35 +441,6 @@ impl Graphics{
          }
          self.ball_lod(bob,Vec3::splat(0.087),0xef3936);
          self.ball_lod(bob+Y*0.052,Vec3::splat(0.064),SNOW);
-     }
- }
- fn trail(&mut self,step:usize,time:f32){
-     use crate::course::*;
-     for i in step.saturating_sub(10)..=(step+34).min(FINISH){
-         let (pos,w)=platform(i);
-         let checkpoint=i%INTERVAL==0;
-         let trim=if checkpoint{GOLD}else if i==step+1{0x75b29f}else{0x487485};
-         self.masonry(pos-Y*0.41,vec3(w*0.94,0.6,w*0.94),I,3.,0.84);
-         self.block_box(pos-Y*0.145,vec3(w,0.07,w),trim);
-         for j in 0..6{
-             let x=(j as f32-2.5)*w/6.;
-             self.masonry(pos+vec3(x,-0.055,0.),vec3(w/6.-0.012,0.11,w),I,4.,if checkpoint{1.45}else{1.16});
-         }
-         if i<FINISH {
-             let d=platform(i+1).0-pos;
-             let f=vec3(d.x,0.,d.z).normalize();
-             let tip=pos+Y*0.024+f*0.36;
-             for side in [-1.,1.]{
-                 self.rod(tip,tip-f*0.38+f.cross(Y)*side*0.32,0.04,if checkpoint{GOLD}else{0xe9dfc5});
-             }
-         }
-         if checkpoint{
-             for sign in [-1.,1.]{
-                 let post=pos+pos.xz().normalize().extend(0.).xzy()*sign*1.42;
-                 self.add(COLUMN,post,vec3(0.14,1.3,0.14),I,0x28435a);
-                 self.add(GEM,post+Y*(1.62+0.09*(time*2.+sign).sin()),vec3(0.18,0.36,0.18),Quat::from_rotation_y(time),GOLD);
-             }
-         }
      }
  }
  #[cfg(any(not(skinned),test))]

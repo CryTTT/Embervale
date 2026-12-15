@@ -1,48 +1,78 @@
 use crate::game::*;
+use crate::platforms::{self, Deck};
 use macroquad::prelude::*;
+use std::sync::LazyLock;
 pub const FINISH: usize = 120;
 pub const INTERVAL: usize = 10;
 
-// Three ascending circuits over the plaza. The same geometry is used by the
-// renderer, authoritative host, solo simulation and client prediction.
-pub fn platform(i: usize) -> (Vec3, f32) {
-    let a = i as f32 * std::f32::consts::TAU / 40.;
-    let stage = (i / INTERVAL) as f32;
-    let offset = (i as f32 * 1.26).sin() * (0.45 + stage * 0.085);
-    let radius = 20. + stage * 0.35 + offset;
-    let y = 15. + i as f32 * 0.235 + 0.22 * (i as f32 * 1.35).sin();
-    let width = if i % INTERVAL == 0 {
-        3.3
-    } else {
-        2.42 - stage * 0.058
-    };
-    (vec3(a.sin() * radius, y, a.cos() * radius), width)
+// Ascending circuits with alternate approach angles and no moving targets.
+// Long jumps have room to run up. Narrow beams demand a different line.
+static DECKS: LazyLock<[Deck; FINISH + 1]> = LazyLock::new(|| {
+    std::array::from_fn(|i| {
+        let n = i as f32;
+        let u = n / FINISH as f32;
+        let checkpoint = i % INTERVAL == 0;
+        let a = n * std::f32::consts::TAU / 40.;
+        let bend = (n * 1.32).sin() * (0.46 + 1.05 * u);
+        let radius = 19.35 + 4.05 * u + bend;
+        let y = 15. + n * 0.239 + (0.20 + u * 0.204) * (n * 1.19).sin();
+        let width = 2.31 - u * 1.04;
+        let (mut x, mut z) = if checkpoint {
+            (3.08, 3.08)
+        } else if i >= 22 && matches!(i % 10, 3 | 6 | 7) {
+            let across = (1.20 - u * 0.39).max(0.82);
+            if a.cos().abs() > a.sin().abs() {
+                (width + 0.37, across)
+            } else {
+                (across, width + 0.37)
+            }
+        } else if i % 10 == 8 && i >= 40 {
+            (width * 0.84, width * 0.84)
+        } else {
+            (width, width)
+        };
+        if i % 10 == 5 && !checkpoint {
+            x += 0.17;
+            z += 0.17;
+        }
+        Deck::new(
+            vec3(a.sin() * radius, y, a.cos() * radius),
+            vec3(x, if checkpoint { 0.72 } else { 0.48 }, z),
+        )
+    })
+});
+
+pub fn deck(i: usize) -> Deck {
+    DECKS[i.min(FINISH)]
 }
 pub fn facing(i: usize) -> (f32, f32) {
-    let d = platform((i + 1).min(FINISH)).0 - platform(i).0;
-    (d.x.atan2(-d.z), -0.32)
+    let index = i.min(FINISH - 1);
+    let d = deck(index + 1).top() - deck(index).top();
+    (d.x.atan2(-d.z), -0.34)
 }
-fn on_tile(pos: Vec3, i: usize) -> bool {
-    let (at, w) = platform(i);
-    (pos - at).xz().abs().max_element() <= w * 0.5 + PLAYER_HALF_WIDTH
-}
+
 impl Hero {
     pub fn floor_height(&self) -> f32 {
-        self.course.map_or(0., |i| platform(i).0.y)
+        self.course.map_or(0., |i| deck(i).max.y)
     }
     pub fn course_spawn(&mut self, step: Option<usize>) {
         self.course = step;
+        self.trail_best = step.unwrap_or(0);
         self.respawns = self.respawns.wrapping_add(1);
         self.kb = Vec3::ZERO;
         self.vel = Vec3::ZERO;
         self.takeoff = 0.;
         self.fall_step = 0.;
+        self.jump_pending = false;
+        self.buffer_jump = 0.;
         self.airborne_motion = false;
         self.running = false;
         self.spent = false;
         self.sprint_delay = 0.;
+        self.low = 0.;
+        self.attack = 0.;
         if let Some(i) = step {
-            self.pos = platform(i).0;
+            self.pos = deck(i).top();
             (self.yaw, self.pitch) = facing(i);
         } else {
             self.pos = forward(self.id as f32 * 2.4) * 3.8;
@@ -56,26 +86,35 @@ impl Hero {
         };
     }
     pub fn on_course_ground(&self, i: usize) -> bool {
-        (self.pos.y - self.floor_height()).abs() < 0.001 && self.vel.y <= 0. && on_tile(self.pos, i)
+        self.vel.y <= 0. && deck(i).supports(self.pos)
     }
-    pub fn land_on_course(&mut self, before: Vec3, i: usize) {
-        if self.vel.y > 0. {
-            return;
-        }
-        for tile in (i..=(i + 1).min(FINISH)).rev() {
-            let top = platform(tile).0.y;
-            if before.y >= top && self.pos.y <= top && on_tile(self.pos, tile) {
-                self.pos.y = top;
-                self.vel.y = 0.;
-                self.fall_step = 0.;
-                self.course = Some(tile);
-                if tile % INTERVAL == 0 {
-                    self.checkpoint = tile
-                }
-                return;
+    pub fn move_on_decks(&mut self, before: Vec3, decks: &[Deck]) -> Option<usize> {
+        let step = platforms::sweep(before, self.pos, decks, self.input.shift);
+        self.pos = step.pos;
+        for axis in 0..3 {
+            if step.contact[axis] {
+                self.vel[axis] = 0.;
+                self.kb[axis] = 0.;
             }
         }
-        if self.pos.y < self.floor_height() - 3.5 {
+        if step.contact[1] || step.floor.is_some() {
+            self.vel.y = 0.;
+            self.fall_step = 0.;
+            self.takeoff = 0.;
+        }
+        step.floor
+    }
+    pub fn land_on_course(&mut self, before: Vec3, _previous: usize) {
+        let previous = self.floor_height();
+        if let Some(i) = self.move_on_decks(before, &DECKS[..]) {
+            self.course = Some(i);
+            if i == self.trail_best + 1 {
+                self.trail_best = i;
+                if i % INTERVAL == 0 {
+                    self.checkpoint = self.checkpoint.max(i);
+                }
+            }
+        } else if self.pos.y < previous - 3.5 {
             self.course_spawn(Some(self.checkpoint));
         }
     }
@@ -85,31 +124,92 @@ mod tests {
     use super::*;
     #[test]
     fn every_gap_is_reachable_with_normal_movement() {
+        let mut precision = 0;
+        let mut failed = vec![];
         for i in 0..FINISH {
-            let mut p = Hero::new(1, "Runner".into(), 0);
-            p.course_spawn(Some(i));
-            p.input.z = 1.;
-            p.input.sprint = true;
-            for _ in 0..7 {
-                p.walk(STEP)
-            }
-            p.input.jump = true;
-            for _ in 0..90 {
-                p.walk(STEP);
-                p.input.jump = false;
-                if p.course == Some(i + 1) {
+            let mut ok = false;
+            // Use a real acceleration and sprint jump. Longer takeoffs
+            // must remain physically on the starting deck when jumping.
+            for run in [7, 3, 12, 17, 21, 24, 29, 33, 37] {
+                let mut p = Hero::new(1, "Runner".into(), 0);
+                p.course_spawn(Some(i));
+                p.input.z = 1.;
+                p.input.sprint = true;
+                for _ in 0..run {
+                    p.walk(STEP)
+                }
+                if !p.on_course_ground(i) {
+                    continue;
+                }
+                p.input.jump = true;
+                for _ in 0..90 {
+                    p.walk(STEP);
+                    p.input.jump = false;
+                    if p.course == Some(i + 1) && p.on_course_ground(i + 1) {
+                        if run != 7 {
+                            precision += 1;
+                        }
+                        ok = true;
+                        break;
+                    }
+                }
+                if ok {
                     break;
                 }
             }
-            assert_eq!(p.course, Some(i + 1), "gap {i}");
+            if !ok {
+                failed.push(i);
+            }
+        }
+        assert!(failed.is_empty(), "unreachable jumps {failed:?}");
+        assert!(
+            precision >= 6,
+            "only {precision} jumps demand a timing change"
+        );
+    }
+    #[test]
+    fn all_decks_support_backtracking_and_precise_edges() {
+        for i in 0..=FINISH {
+            let d = deck(i);
+            let edge = d.top() + Vec3::X * d.size().x * 0.5;
+            assert!(d.overlaps(edge + Vec3::X * 0.29));
+            assert!(!d.overlaps(edge + Vec3::X * 0.31));
+            let mut p = Hero::new(1, String::new(), 0);
+            let from = (i + 2).min(FINISH);
+            p.course_spawn(Some(from));
+            p.checkpoint = from / INTERVAL * INTERVAL;
+            let checkpoint = p.checkpoint;
+            p.pos = d.top() - Vec3::Y * 0.02;
+            p.vel.y = -5.;
+            p.land_on_course(d.top() + Vec3::Y * 0.12, from);
+            assert_eq!(p.course, Some(i));
+            assert_eq!(p.checkpoint, checkpoint);
+            assert!(p.on_course_ground(i));
         }
     }
     #[test]
-    fn a_platform_supports_the_same_width_as_the_player_body() {
-        let (center, width) = platform(117);
-        let edge = center + Vec3::X * width * 0.5;
-        assert!(on_tile(edge + Vec3::X * 0.29, 117));
-        assert!(!on_tile(edge + Vec3::X * 0.31, 117));
+    fn a_skipped_gate_is_still_solid_but_does_not_advance_the_respawn() {
+        let mut p = Hero::new(1, String::new(), 0);
+        p.course_spawn(Some(8));
+        p.pos = deck(10).top();
+        p.land_on_course(p.pos + Vec3::Y, 8);
+        assert!(p.on_course_ground(10));
+        assert_eq!(p.checkpoint, 0);
+    }
+    #[test]
+    fn a_tap_just_before_landing_is_buffered_once() {
+        let mut p = Hero::new(1, String::new(), 0);
+        p.course_spawn(Some(4));
+        p.pos.y += 0.05;
+        p.vel.y = -5.;
+        p.input.jump = true;
+        p.walk(STEP);
+        p.input.jump = false;
+        for _ in 0..4 {
+            p.walk(STEP)
+        }
+        assert!(p.vel.y > 0.);
+        assert_eq!(p.buffer_jump, 0.);
     }
     #[test]
     fn falling_keeps_checkpoint_queue_and_matchmaking() {
@@ -120,14 +220,19 @@ mod tests {
         w.act(1, Cmd::Queue(0));
         w.act(1, Cmd::Course);
         w.p[0].course_spawn(Some(19));
-        w.p[0].pos = platform(20).0 + Vec3::Y * 0.001;
+        w.p[0].pos = deck(20).top() + Vec3::Y * 0.001;
         w.update(STEP);
         assert_eq!(w.p[0].checkpoint, 20);
         w.p[0].pos.x += 4.;
         for _ in 0..100 {
             w.update(STEP)
         }
-        assert_eq!(w.p[0].pos, platform(20).0);
+        assert_eq!(w.p[0].course, Some(19));
+        assert_eq!(w.p[0].checkpoint,20);
+        // A real open drop, radially outside both nearby decks.
+        w.p[0].pos.z-=5.;
+        for _ in 0..100 {w.update(STEP)}
+        assert_eq!(w.p[0].pos, deck(20).top());
         assert!(w.p[0].queue);
         w.act(2, Cmd::Queue(0));
         assert!(w.p[0].course.is_none() && w.p[0].enemy == 2);

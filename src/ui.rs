@@ -20,6 +20,29 @@ pub fn image(bytes: &[u8]) -> Texture2D {
     Texture2D::from_file_with_format(bytes, None)
 }
 impl Ui {
+    pub fn trail_hud(&self,me:&Hero,step:usize,autorun:bool) {
+        use crate::course::{FINISH,INTERVAL};
+        let section=match step {0..=39=>"The ramparts",40..=79=>"The spires",_=>"The crown"};
+        self.shade(24.,24.,294.,88.,NIGHT,0.91,0.58,false);
+        self.rect(24.,24.,3.,88.,GOLD);
+        self.text(section,42.,48.,26.,CREAM,false);
+        self.label(&format!("{step} / {FINISH}"),266.,48.,18.,GOLD);
+        self.text(&format!("Sky Trail     /     Gate {} of 12",me.checkpoint/INTERVAL),42.,76.,17.,GOLD,false);
+        for i in 0..INTERVAL {
+            let on=step==FINISH || i<step%INTERVAL;
+            self.rect(42.+i as f32*25.,94.,21.,3.,if on{GOLD}else{0x756754});
+        }
+        self.translucent(959.,25.,296.,38.,NIGHT,0.77);
+        self.label(if me.checkpoint==FINISH{"G   Plaza       C   Run again"}else{"G   Plaza       C   Checkpoint"},1107.,44.,19.,CREAM);
+        if me.queue || autorun {
+            self.translucent(959.,66.,296.,32.,NIGHT,0.72);
+            self.label(if me.queue{"Searching for a rival"}else{"N    Auto-run on"},1107.,82.,17.,GOLD);
+        }
+        if step==0 && me.vel.xz().length()<0.01 {
+            self.translucent(24.,656.,355.,38.,NIGHT,0.74);
+            self.label("Ctrl + W   Sprint      Space   Jump",201.,675.,19.,CREAM);
+        }
+    }
     pub fn new() -> Self {
         let small = std::env::var_os("WINDIR")
             .and_then(|root| {

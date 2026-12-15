@@ -58,7 +58,9 @@ pub struct Hero{
  #[serde(default)] pub level:Difficulty,
  #[serde(default)] pub windup:f32,
  #[serde(skip)] brain:Option<Box<bot::Brain>>,
- #[serde(skip)] jump_pending:bool,
+ #[serde(skip)] pub(crate) jump_pending:bool,
+ #[serde(skip)] pub(crate) buffer_jump:f32,
+ #[serde(skip)] pub(crate) trail_best:usize,
  #[serde(default)] pub airborne_motion:bool,
  #[serde(default)] pub takeoff:f32,
  #[serde(default)] pub fall_step:f32,
@@ -84,7 +86,7 @@ pub struct Hero{
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),windup:0.,brain:None,jump_pending:false,airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
+ Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),windup:0.,brain:None,jump_pending:false,buffer_jump:0.,trail_best:0,airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  // The crouch animation lowers the hips more than the eyes. It doesn't
@@ -108,8 +110,11 @@ impl Hero{
  // fraction of the velocity. Interpolate that recurrence analytically so
  // quick taps and reversals respond even between two simulation ticks.
  let jump=std::mem::take(&mut self.jump_pending)||c.jump;
- let jumping=grounded&&jump&&self.impact_time==0.;
+ self.buffer_jump=(self.buffer_jump-dt).max(0.);
+ if self.course.is_some() && jump && !grounded && self.vel.y<=0. {self.buffer_jump=0.065;}
+ let jumping=grounded&&(jump||self.buffer_jump>0.)&&self.impact_time==0.;
  if jumping{
+     self.buffer_jump=0.;
      self.vel.y=0.42/COMBAT_TICK;
      self.takeoff=COMBAT_TICK;
      self.fall_step=COMBAT_TICK;

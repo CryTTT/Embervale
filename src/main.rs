@@ -1,5 +1,6 @@
 #![cfg_attr(target_os="windows",windows_subsystem="windows")]
 mod hotbar;
+mod platforms;
 mod online;mod brand;mod aim;mod playtest;mod settings;mod horizon;mod course;mod audio;mod game;mod net;mod graphics;mod ui;
 use macroquad::prelude::*;
 use macroquad::camera::Camera;
@@ -242,6 +243,14 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
  }else{old.pos+(p.vel+p.kb)*dt};
  let smooth=1.-(-dt*if me{24.}else{18.}).exp();
  next.pos=prediction.lerp(p.pos,smooth);
+ if let Some(deck)=p.course {
+     // The prediction of a moving client may be on the other side of
+     // a landing edge. Do not blend it through the server's solid deck.
+     if p.course!=old.course || (p.on_course_ground(deck) && !course::deck(deck).overlaps(next.pos)) {
+         next.pos=p.pos;
+         next.vel=p.vel;
+     }else if p.on_course_ground(deck) && next.pos.y<p.pos.y {next.pos.y=p.pos.y;}
+ }
  next.gait=old.gait+(p.gait-old.gait)*(1.-(-dt*18.).exp());
  next.low=old.low+(p.low-old.low)*smooth;
  let diff=p.yaw-old.yaw;
@@ -255,6 +264,8 @@ fn motion(mut state:NonSendMut<Client>,mut entities:Query<&mut Avatar>){
      predicted.walk(s.acc);
      if predicted.respawns==p.respawns {
          next.pos=predicted.pos;next.low=predicted.low;next.gait=predicted.gait;
+         next.course=predicted.course;
+         next.checkpoint=predicted.checkpoint;
      }
  }
  }
@@ -342,24 +353,24 @@ fn render(mut state:NonSendMut<Client>){
  if y<110.{continue}
  u.frame(x-74.,y-18.,148.,32.,NIGHT,0x5e7292);u.label(&p.name,x,y-2.,23.,GOLD);
  }
+ if let Some(step)=me.course {
+     u.trail_hud(&me,step,s.autorun);
+ }else{
  u.frame(28.,28.,328.,86.,NIGHT,GOLD);
- let place=if let Some(step)=me.course{format!("Sky Trail    {step} / {}",course::FINISH)}else{"Embervale Plaza".to_string()};
- u.text(&place,48.,55.,30.,GOLD,false);
+ u.text("Embervale Plaza",48.,55.,30.,GOLD,false);
  let line=if s.hosting_room(){format!("{} online    /    I   Invite friends",s.actual.p.len())}
  else if s.host.is_some(){format!("{}:39815    /    {} online",s.server_ip,s.actual.p.len())}
  else if let Some(link)=&s.net{format!("{} online    /    {}",s.actual.p.len(),link.route().label())}
  else{"Solo exploration".to_string()};
- let line=if let Some(step)=me.course {
-     if step==course::FINISH{"Finished!   C to run again".into()}else{format!("Checkpoint {} / 12",me.checkpoint/course::INTERVAL)}
- }else{line};
  u.text(&line,48.,90.,17.,CREAM,false);
  u.frame(866.,28.,385.,86.,NIGHT,0x687e9b);
  u.label(if me.queue{"Searching for a rival..."}else{MODES[s.mode]},1058.,55.,32.,GOLD);
  u.label(if s.net.is_none(){"M   Change mode      R   Practice"}else if me.queue{"R   Cancel matchmaking"}else{"M   Change mode      R   Queue"},1058.,88.,17.,CREAM);
  u.frame(274.,650.,732.,43.,NIGHT,0x536c8e);
  u.frame(469.,28.,342.,43.,NIGHT,GOLD);
- u.label(if me.course.is_some(){"G   Plaza      C   Checkpoint"}else{"G   Sky Trail   /   120 jumps"},640.,50.,22.,GOLD);
- u.label(if me.course.is_some(){if s.autorun{"N   Auto-run ON      Space   Jump      Follow the arrows to gold gates"}else{"Ctrl + W   Sprint      N   Auto-run OFF      Space   Jump      Follow gold gates"}}else if s.net.is_some(){if s.autorun{"N   Auto-run ON     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}else{"N   Auto-run OFF     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}}else{if s.autorun{"WASD   Move     N   Auto-run ON     Space   Jump     V   Camera     Esc   Menu"}else{"WASD   Move     N   Auto-run OFF     Space   Jump     V   Camera     Esc   Menu"}},640.,671.,23.,CREAM);
+ u.label("G   Sky Trail   /   120 jumps",640.,50.,22.,GOLD);
+ u.label(if s.net.is_some(){if s.autorun{"N   Auto-run ON     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}else{"N   Auto-run OFF     F   Duel     P   Players     T   Chat     I   Invite     V   Camera"}}else{if s.autorun{"WASD   Move     N   Auto-run ON     Space   Jump     V   Camera     Esc   Menu"}else{"WASD   Move     N   Auto-run OFF     Space   Jump     V   Camera     Esc   Menu"}},640.,671.,23.,CREAM);
+ }
  }else{
  let mut hud=me.clone();
  let key=s.settings.hotbars.display(&mut hud,s.controls.slot);
