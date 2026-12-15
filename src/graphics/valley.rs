@@ -25,7 +25,14 @@ fn high(r: f32, a: f32) -> f32 {
     let x = a.sin() * r;
     let z = a.cos() * r;
     let y = (raw - 11. * (-((x / 18.).powi(2) + ((z + 70.) / 31.).powi(2)) * 1.5).exp()).max(0.22);
-    MEADOW + (y - MEADOW) * ramp(r, 32., 41.)
+    // A broken second ridgeline runs behind the pines, with a lower pass
+    // towards the water. Keep the playable clearing perfectly level.
+    let spur = (a * 13. + r * 0.074).sin() * 2.2
+        + (a * 29. - r * 0.19).cos() * 1.4
+        + (a * 5. + 0.9).sin() * 4.8;
+    let crest =
+        ramp(r, 87., 128.) * (13.5 + spur + 4. * ridge) * (1. - 0.67 * ramp(-a.cos(), 0.62, 1.));
+    MEADOW + (y - MEADOW) * ramp(r, 32., 41.) + crest
 }
 fn up(r: f32, a: f32) -> Vec3 {
     let dr = (high(r + 0.18, a) - high(r - 0.18, a)) / 0.36;
@@ -107,13 +114,18 @@ fn land(min_r: f32, max_r: f32) -> Mesh {
         }
     }
     let row = A + 1;
-    for i in 0..rings {
-        for j in 0..A {
-            let a = (i * row + j) as u16;
-            let b = a + 1;
-            let c = a + row as u16;
-            let d = c + 1;
-            m.indices.extend_from_slice(&[a, c, b, b, c, d]);
+    // Submit nearby strips together so the camera can reject whole sections.
+    for sector in 0..28 {
+        let start = sector * A / 28;
+        let end = (sector + 1) * A / 28;
+        for i in 0..rings {
+            for j in start..end {
+                let a = (i * row + j) as u16;
+                let b = a + 1;
+                let c = a + row as u16;
+                let d = c + 1;
+                m.indices.extend_from_slice(&[a, c, b, b, c, d]);
+            }
         }
     }
     m
@@ -126,113 +138,124 @@ fn tri(m: &mut Mesh, a: Vec3, b: Vec3, c: Vec3, tint: Color) {
     }
     m.indices.extend_from_slice(&[k, k + 1, k + 2]);
 }
-fn canopy(m: &mut Mesh, c: Vec3, radii: Vec3, phase: f32, col: Color) {
-    const SIDES: usize = 9;
-    const RINGS: usize = 6;
-    let start = m.vertices.len() as u16;
-    for ring in 0..=RINGS {
-        let lat = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * ring as f32 / RINGS as f32;
-        for side in 0..=SIDES {
-            let a = TAU * side as f32 / SIDES as f32 + phase;
-            let wobble = 1. + 0.065 * (3. * a + phase).sin() * (2. * lat).cos();
-            let radial = lat.cos() * wobble;
-            let normal = vec3(
-                a.cos() * lat.cos() / radii.x,
-                lat.sin() / radii.y,
-                a.sin() * lat.cos() / radii.z,
-            )
-            .normalize_or_zero();
-            let p = c + vec3(
-                radii.x * radial * a.cos(),
-                radii.y * lat.sin(),
-                radii.z * radial * a.sin(),
-            );
-            m.vertices
-                .push(vtx(p, vec2(p.x, p.z) * 0.42, col, normal, 2.));
+// Each whorl is a set of overlapping, folded boughs. Random offsets are
+// stable across frames, and the outer needles droop below the branch centre.
+fn pine(m: &mut Mesh, base: Vec3, h: f32, phase: f32, near: bool) {
+    let fan = if near { 9 } else { 6 };
+    let tiers = if near { 7 } else { 5 };
+    let axis = vec3(phase.sin() * 0.043, 1., phase.cos() * 0.036);
+    let at = |t: f32| base + axis * (t * h);
+    let radius = h * (0.188 + 0.032 * (phase * 8.1).cos());
+    let radial = |a: f32| vec3(a.cos(), 0., a.sin());
+    let stem = h * 0.018;
+    let bark = Color::new(0.26, 0.193, 0.13, 1.);
+    let trunk = if near { 6 } else { 4 };
+    for i in 0..trunk {
+        let a = TAU * i as f32 / trunk as f32;
+        let b = a + TAU / trunk as f32;
+        let p = at(-0.11) + radial(a) * stem;
+        let q = at(-0.11) + radial(b) * stem;
+        let r = at(0.78) + radial(b) * stem * 0.21;
+        let s = at(0.78) + radial(a) * stem * 0.21;
+        tri(m, p, s, q, bark);
+        tri(m, q, s, r, bark);
+    }
+    let needles = vec3(0.115, 0.235, 0.205).lerp(
+        vec3(0.34, 0.375, 0.195),
+        (0.5 + 0.5 * (phase * 5.3).sin()).powi(3),
+    );
+    let shade = 0.88 + 0.16 * (phase * 2.).cos();
+    let step = TAU / fan as f32;
+    for i in 0..tiers {
+        let t = i as f32 / (tiers - 1) as f32;
+        let y = 0.20 + 0.61 * t;
+        let peak = at((y + 0.25 - 0.06 * t).min(1.));
+        let spread = radius * (1. - 0.78 * t.powf(1.38));
+        let hue = needles * shade * (0.73 + 0.38 * t);
+        for j in 0..fan {
+            let seed = phase * 4.1 + i as f32 * 31.71 + j as f32 * 11.31;
+            let a = step * j as f32 + phase + i as f32 * 2.399 + seed.sin() * 0.1;
+            let d = radial(a);
+            let tip =
+                at(y - 0.032 + 0.027 * seed.cos()) + d * spread * (1. + 0.19 * (seed * 2.4).sin());
+            // A staggered fringe gives the canopy a broken silhouette.
+            let left =
+                at(y + 0.043) + radial(a - step * 0.67) * spread * (0.63 + 0.12 * seed.sin());
+            let right =
+                at(y + 0.034) + radial(a + step * 0.67) * spread * (0.64 + 0.14 * seed.cos());
+            let k = m.vertices.len() as u16;
+            for (p, u, v, gain, n) in [
+                (peak, 0.5, 0., 0.75, d + Y * 0.88),
+                (left, 0., 0.68, 0.86, radial(a - 0.34) + Y * 0.29),
+                (tip, 0.5, 1., 1.24, d + Y * 0.58),
+                (right, 1., 0.68, 0.94, radial(a + 0.34) + Y * 0.29),
+            ] {
+                let col = hue * (gain + 0.08 * (seed * 0.31).sin());
+                m.vertices.push(vtx(
+                    p,
+                    vec2(u, v),
+                    Color::new(col.x, col.y, col.z, 1.),
+                    n.normalize(),
+                    2.,
+                ));
+            }
+            m.indices
+                .extend_from_slice(&[k, k + 2, k + 1, k, k + 3, k + 2]);
         }
     }
-    for ring in 0..RINGS {
-        for side in 0..SIDES {
-            let a = start + (ring * (SIDES + 1) + side) as u16;
-            let b = a + (SIDES + 1) as u16;
-            m.indices.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
-        }
-    }
-}
-fn make_tree(m: &mut Mesh, x: f32, z: f32, seed: f32) {
-    let ground = high(vec2(x, z).length(), x.atan2(z));
-    let top = ground - 0.12;
-    let h = 2.2 + 0.45 * (seed.sin() + 1.);
-    let branch = vec3(x + 0.09 * seed.sin(), top + h * 0.68, z + 0.09 * seed.cos());
-    for i in 0..7 {
-        let a = TAU * i as f32 / 7.;
-        let b = TAU * (i + 1) as f32 / 7.;
-        let lo = vec3(x + a.cos() * 0.09, top, z + a.sin() * 0.09);
-        let hi = vec3(x + b.cos() * 0.09, top, z + b.sin() * 0.09);
-        let t1 = branch + vec3(a.cos() * 0.035, h * 0.32, a.sin() * 0.035);
-        let t2 = branch + vec3(b.cos() * 0.035, h * 0.32, b.sin() * 0.035);
-        tri(m, lo, t1, hi, Color::new(0.36, 0.25, 0.17, 1.));
-        tri(m, hi, t1, t2, Color::new(0.30, 0.21, 0.15, 1.));
-    }
-    let green = if seed.sin() > 0.35 {
-        Color::new(0.24, 0.35, 0.29, 1.)
-    } else {
-        Color::new(0.32, 0.40, 0.32, 1.)
-    };
-    canopy(
-        m,
-        branch + Y * h * 0.16,
-        vec3(0.77, h * 0.28, 0.78),
-        seed,
-        green,
-    );
-    canopy(
-        m,
-        branch + vec3(0.43, h * 0.22, 0.14),
-        vec3(0.45, h * 0.21, 0.51),
-        seed + 1.7,
-        green,
-    );
-    canopy(
-        m,
-        branch + vec3(-0.38, h * 0.31, -0.12),
-        vec3(0.46, h * 0.24, 0.46),
-        seed + 3.2,
-        Color::new(green.r * 1.12, green.g * 1.10, green.b * 1.08, 1.),
-    );
 }
 fn forest() -> Vec<Mesh> {
-    let mut meshes = vec![Mesh {
-        vertices: Vec::with_capacity(30_000),
-        indices: Vec::with_capacity(45_000),
-        texture: None,
-    }];
-    let mut hash = 7u32;
-    for band in 0..12 {
-        let radius = 36. + band as f32 * 5.;
-        let count = (TAU * radius / 4.9) as usize;
-        for i in 0..count {
-            hash = hash.wrapping_mul(1664525).wrapping_add(1013904223);
-            let phase = hash as f32 / u32::MAX as f32 * TAU;
-            let a = TAU * i as f32 / count as f32 + phase * 0.12;
-            let r = radius + (phase * 31.).sin() * 1.4;
-            let m = meshes.last_mut().unwrap();
-            if m.vertices.len() > 28000 {
-                meshes.push(Mesh {
-                    vertices: Vec::with_capacity(30_000),
-                    indices: Vec::with_capacity(45_000),
-                    texture: None,
-                });
+    let mut meshes = Vec::new();
+    let mut hash = 971u32;
+    let mut random = || {
+        hash = hash.wrapping_mul(1664525).wrapping_add(1013904223);
+        hash as f32 / u32::MAX as f32
+    };
+    // Keep neighbouring trees together for the camera culling pass. Jittered
+    // cells maintain separation, while two scales of openings break up rings.
+    const SECTORS: usize = 20;
+    for sector in 0..SECTORS {
+        for layer in 0..4 {
+            let mut trees = blank();
+            for row in 0..5 {
+                let radius = 30. + (layer * 5 + row) as f32 * 4.05;
+                let count = (TAU * radius / (SECTORS as f32 * 3.55)).round() as usize;
+                for i in 0..count {
+                    let t = (i as f32 + 0.10 + 0.80 * random()) / count as f32;
+                    let a = TAU * (sector as f32 + t) / SECTORS as f32;
+                    let r = radius + (random() - 0.5) * 3.65;
+                    let (x, z) = (a.sin() * r, a.cos() * r);
+                    let clearings =
+                        0.18 * (x * 0.124 + z * 0.184).cos() + 0.23 * (z * 0.072 - x * 0.164).sin();
+                    if random() > 0.69 + clearings {
+                        continue;
+                    }
+                    let ground = high(r, a);
+                    if (ground < 1.55 && z < -41. && x.abs() < 17.) || up(r, a).y < 0.69 {
+                        continue;
+                    }
+                    let h = (3.1 + random() * 7.3 + 1.5 * clearings)
+                        * (0.79 + 0.21 * ramp(r, 28., 54.));
+                    pine(
+                        &mut trees,
+                        vec3(x, ground - 0.19, z),
+                        h,
+                        TAU * random(),
+                        layer < 2,
+                    );
+                }
             }
-            make_tree(meshes.last_mut().unwrap(), a.cos() * r, a.sin() * r, phase);
+            if !trees.indices.is_empty() {
+                meshes.push(trees);
+            }
         }
     }
     meshes
 }
 pub(super) struct Valley {
     ground: Vec<Mesh>,
-    outer: Vec<Mesh>,
-    forest: Vec<Mesh>,
+    outer: Vec<StaticBatch>,
+    forest: Vec<StaticBatch>,
     material: Option<Material>,
     _surfaces: [Texture2D; 3],
 }
@@ -330,10 +353,17 @@ impl Valley {
         }
         lake.indices.extend_from_slice(&[0, 2, 1, 0, 3, 2]);
         forest_meshes.push(lake);
-        let forest = forest_meshes.into_iter().flat_map(split_mesh).collect();
+        let forest = forest_meshes
+            .into_iter()
+            .flat_map(split_mesh)
+            .map(StaticBatch::from_mesh)
+            .collect();
         Self {
             ground: split_mesh(land(0., 32.)),
-            outer: split_mesh(outer),
+            outer: split_mesh(outer)
+                .into_iter()
+                .map(StaticBatch::from_mesh)
+                .collect(),
             forest,
             material,
             _surfaces: [grass, rock, relief],
@@ -346,7 +376,14 @@ impl Valley {
             m.set_texture("Cast", cast);
         }
     }
-    pub(super) fn draw(&self, camera: &Camera3D, inner_landscape: bool, time: f32, deck: f32) {
+    pub(super) fn draw(
+        &self,
+        camera: &Camera3D,
+        frustum: &Frustum,
+        inner_landscape: bool,
+        time: f32,
+        deck: f32,
+    ) {
         if let Some(m) = &self.material {
             m.set_uniform("CamPos", camera.position);
             m.set_uniform("Clock", time);
@@ -364,11 +401,10 @@ impl Valley {
                 draw_mesh(mesh);
             }
         }
-        for mesh in &self.outer {
-            draw_mesh(mesh);
-        }
-        for mesh in &self.forest {
-            draw_mesh(mesh);
+        for batch in self.outer.iter().chain(&self.forest) {
+            if frustum.sees(batch) {
+                draw_mesh(&batch.mesh);
+            }
         }
         gl_use_default_material();
     }

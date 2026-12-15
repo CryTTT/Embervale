@@ -218,7 +218,37 @@ impl AnimState{
   landed
  }
 }
-struct StaticBatch{mesh:Mesh,center:Vec3,radius:f32}
+struct StaticBatch { mesh: Mesh, center: Vec3, extent: Vec3 }
+impl StaticBatch {
+    fn from_mesh(mesh:Mesh) -> Self {
+        let mut lo=Vec3::splat(f32::MAX);
+        let mut hi=Vec3::splat(f32::MIN);
+        for v in &mesh.vertices {
+            lo=lo.min(v.position);
+            hi=hi.max(v.position);
+        }
+        Self {mesh, center:(lo+hi)*0.5, extent:(hi-lo)*0.5 + Vec3::splat(0.035)}
+    }
+}
+
+// Cull a complete spatial batch only when its most favourable corner is
+// outside a camera plane. The projection already includes aspect ratio,
+// the user's FOV and the chase camera. No guessed view angles are required.
+struct Frustum([Vec4;6]);
+impl Frustum {
+    fn new(cam:&Camera3D)->Self{
+        use macroquad::camera::Camera;
+        Self::from_view_projection(cam.matrix())
+    }
+    fn from_view_projection(matrix:Mat4)->Self{
+        let m=matrix.transpose();
+        let (x,y,z,w)=(m.x_axis,m.y_axis,m.z_axis,m.w_axis);
+        Self([w+x,w-x,w+y,w-y,w+z,w-z])
+    }
+    fn sees(&self,b:&StaticBatch)->bool {
+        self.0.iter().all(|p|p.dot(b.center.extend(1.)) + p.xyz().abs().dot(b.extent) >= 0.)
+    }
+}
 pub struct Graphics{
  #[cfg(skinned)]
  actors:motion::Actors,
@@ -303,16 +333,8 @@ impl Graphics{
  fn flush_static(&mut self){
   for m in self.batches[..self.active_batches].iter_mut(){
    if m.indices.is_empty(){continue}
-   let mut bmin=Vec3::splat(f32::MAX);
-   let mut bmax=Vec3::splat(f32::MIN);
-   for v in &m.vertices{
-    let p=vec3(v.position.x,v.position.y,v.position.z);
-    bmin=bmin.min(p);bmax=bmax.max(p);
-   }
-   let center=(bmin+bmax)*0.5;
-   let radius=(bmax-center).length();
    let mesh=std::mem::replace(m,blank());
-   self.static_world.push(StaticBatch{mesh,center,radius});
+   self.static_world.push(StaticBatch::from_mesh(mesh));
   }
   self.begin_batches();
  }
@@ -495,7 +517,7 @@ impl Graphics{
  #[cfg(not(skinned))] let up=right.cross(f);
  let sway=if bob{me.gait.sin()*(me.vel.xz().length()/5.).min(1.)}else{0.};
  let eye=me.eye();
- let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:fov.to_radians(),z_far:150.,z_near:0.025,..Default::default()};
+ let mut cam=Camera3D{position:eye,target:eye+f,up:Y,fovy:fov.to_radians(),z_far:205.,z_near:0.025,..Default::default()};
  if view==3{
      let ratio=screen_width()/screen_height().max(1.);
      let arm=3.89*(1.7778/ratio).max(1.);
@@ -542,22 +564,13 @@ impl Graphics{
  self.toon.silhouettes(self.shadows.texture(),deck);
  self.sky.draw(&cam,time);
  set_camera(&cam);
- self.valley.draw(&cam,building.is_some(),time,deck);
+ let frustum=Frustum::new(&cam);
+ self.valley.draw(&cam,&frustum,building.is_some(),time,deck);
  self.toon.begin(cam.position,time,true);
  if building.is_none(){draw_mesh(&self.floor);}
- let cam_dir=(cam.target-cam.position).normalize_or_zero();
- let aspect=screen_width()/screen_height().max(1.);
- let half_diag=((cam.fovy*0.5).tan()*(1.+aspect*aspect).sqrt()).atan()+0.12;
- let cos_lim=half_diag.cos();
- let sin_lim=half_diag.sin().max(0.1);
  let mut static_drawn=0usize;
  for b in self.static_world.iter().filter(|_|building.is_none()){
-  let to=b.center-cam.position;
-  let fwd=to.dot(cam_dir);
-  if fwd+b.radius<cam.z_near{continue}
-  let u=to+cam_dir*(b.radius/sin_lim);
-  let u_len=u.length();
-  if u_len>0.001&&u.dot(cam_dir)<u_len*cos_lim{continue}
+  if !frustum.sees(b){continue}
   draw_mesh(&b.mesh);
   static_drawn+=1;
  }
@@ -645,7 +658,7 @@ impl Graphics{
      self.toon.begin(eye,time,true);
      let tip=anchor+r*vec3(0.,0.54,-0.0594)-eye;
      let along=f*tip.dot(f);
-     let fit=(aspect/1.45).min(1.);
+     let fit=(screen_width()/screen_height().max(1.)/1.45).min(1.);
      let transverse=tip-along+right*tip.dot(right)*(fit-1.);
      let projected=along+transverse*(cam.fovy*0.5).tan()/(hands.fovy*0.5).tan();
      self.line_to_float(eye+projected,me);
@@ -677,6 +690,18 @@ impl Graphics{
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]
+ fn distant_batches_outside_the_view_are_skipped_without_clipping_edges(){
+    let view=Frustum::from_view_projection(Mat4::perspective_rh_gl(90f32.to_radians(),1.,0.1,100.));
+    let batch=|x,z|StaticBatch{mesh:blank(),center:vec3(x,0.,z),extent:Vec3::ONE};
+    assert!(view.sees(&batch(0.,-3.)));
+    assert!(view.sees(&batch(5.4,-5.)));
+    assert!(view.sees(&batch(-5.4,-5.)));
+    assert!(view.sees(&batch(0.,0.)));
+    assert!(!view.sees(&batch(10.,-5.)));
+    assert!(!view.sees(&batch(0.,3.)));
+    assert!(!view.sees(&batch(0.,-120.)));
+ }
  #[test]
  fn shoulder_view_converges_on_the_real_attack_ray(){
     let mut h=Hero::new(1,"Test".into(),0);
