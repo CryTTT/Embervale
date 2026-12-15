@@ -1,348 +1,412 @@
-//! Small local bridge-building sandbox used to prototype future island modes.
+//! The same solid bounds drive rendering, aiming and movement in Creative Build.
 use crate::{
-    game::{Hero, Input},
+    game::{look, Hero, Input},
     platforms::Deck,
 };
 use macroquad::prelude::*;
+
 pub const MEADOW: f32 = 1.;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Block {
-    pub x: i16,
-    pub y: i8,
-    pub z: i16,
-    pub kind: u8,
-    pub fixed: bool,
+const ISLAND_TOP: f32 = 5.;
+const STOCK: [u8; 3] = [22, 30, 12];
+const MATERIALS: [&str; 3] = ["Stone", "Oak", "Rope"];
+const BUILD_REACH: f32 = 5.;
+const REPEAT: f32 = 0.2;
+const LIMIT: i32 = 22;
+const HEIGHT: i32 = 18;
+
+fn islands() -> [Deck; 3] {
+    [-15., 0., 15.].map(|x| Deck::new(vec3(x, ISLAND_TOP, 0.), vec3(8., ISLAND_TOP - MEADOW, 8.)))
 }
-#[derive(Clone, Debug)]
+fn meadow() -> Deck {
+    let side = 2. * LIMIT as f32;
+    Deck::new(Vec3::Y * MEADOW, vec3(side, 1., side))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Block {
+    // Integer coordinates are the minimum corner of a one-metre cube.
+    cell: IVec3,
+    kind: u8,
+}
+impl Block {
+    fn deck(self) -> Deck {
+        let min = self.cell.as_vec3();
+        Deck {
+            min,
+            max: min + Vec3::ONE,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Hit {
+    at: Vec3,
+    face: Vec3,
+    surface: Deck,
+    placed: Option<usize>,
+}
+impl Hit {
+    // Bias into the hit box first, then advance exactly one cell along the
+    // outward face. Aiming along a seam cannot move to the wrong neighbour.
+    fn cell(self) -> IVec3 {
+        let p = self.at.clamp(
+            self.surface.min + Vec3::splat(0.0001),
+            self.surface.max - Vec3::splat(0.0001),
+        );
+        p.floor().as_ivec3() + self.face.as_ivec3()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Place,
+    Break,
+}
+
 pub struct Sandbox {
-    pub blocks: Vec<Block>,
-    pub stock: [u8; 3],
+    blocks: Vec<Block>,
+    stock: [u8; 3],
     pub selected: u8,
-    pub notice: String,
-    notice_until: f64,
+    notice: String,
+    notice_until: f32,
+    held_action: Option<Action>,
+    next_repeat: f32,
+    stroke: f32,
 }
 impl Default for Sandbox {
     fn default() -> Self {
-        let mut blocks = Vec::new();
-        for &(x0, z0) in &[(-9i16, -1i16), (-1i16, -1i16), (7i16, -1i16)] {
-            for dx in 0..4 {
-                for dz in 0..4 {
-                    blocks.push(Block {
-                        x: x0 + dx,
-                        y: 0,
-                        z: z0 + dz,
-                        kind: 0,
-                        fixed: true,
-                    });
-                }
-            }
-        }
         Self {
-            blocks,
-            stock: [22, 30, 12],
+            blocks: Vec::new(),
+            stock: STOCK,
             selected: 1,
-            notice: "Three supports. Span the gaps with a bridge.".into(),
+            notice: String::new(),
             notice_until: 0.,
+            held_action: None,
+            next_repeat: 0.,
+            stroke: 0.,
         }
     }
 }
 impl Sandbox {
-    const UNIT: f32 = 2.;
-    const BASE: f32 = 4.35;
-    const STEP: f32 = 0.65;
-    pub fn center(b: Block) -> Vec3 {
-        vec3(
-            b.x as f32 * Self::UNIT,
-            Self::BASE + b.y as f32 * Self::STEP + Self::STEP * 0.5,
-            b.z as f32 * Self::UNIT,
-        )
+    fn decks(&self) -> Vec<Deck> {
+        std::iter::once(meadow())
+            .chain(islands())
+            .chain(self.blocks.iter().copied().map(Block::deck))
+            .collect()
     }
-    pub fn deck(b: Block) -> Deck {
-        Deck::new(
-            Self::center(b) + Vec3::Y * (Self::STEP * 0.5),
-            vec3(Self::UNIT, Self::STEP, Self::UNIT),
-        )
+    pub fn spawn(&mut self, hero: &mut Hero) {
+        hero.build_mode = true;
+        hero.build_decks = self.decks();
+        let mut p = islands()[0].top() + vec3(0.5, 0., 0.5);
+        // Returning to the island stays safe even if you built on the spawn.
+        for deck in &hero.build_decks {
+            if deck.overlaps(p) {
+                p.y = p.y.max(deck.max.y);
+            }
+        }
+        hero.pos = p;
+        hero.vel = Vec3::ZERO;
+        hero.kb = Vec3::ZERO;
+        hero.running = false;
+        hero.low = 0.;
+        hero.jump_pending = false;
+        hero.buffer_jump = 0.;
+        hero.takeoff = 0.;
+        hero.fall_step = 0.;
+        hero.airborne_motion = false;
+        hero.yaw = std::f32::consts::FRAC_PI_2;
+        hero.pitch = -0.52;
+        hero.input = Input {
+            yaw: hero.yaw,
+            pitch: hero.pitch,
+            ..Default::default()
+        };
+        self.cancel_action();
     }
-    pub fn decks(&self) -> Vec<Deck> {
-        let mut decks = Vec::with_capacity(self.blocks.len() + 1);
-        // A shallow meadow below the raised supports gives the build sandbox
-        // a real landing surface instead of a textured but non-colliding void.
-        decks.push(Deck::new(Vec3::Y * MEADOW, vec3(44., 1., 44.)));
-        decks.extend(self.blocks.iter().copied().map(Self::deck));
-        decks
-    }
-    pub fn counts(&self) -> [u8; 3] {
+    fn counts(&self) -> [u8; 3] {
         self.stock
     }
-    fn ray_box(origin: Vec3, dir: Vec3, b: Block) -> Option<(f32, Vec3)> {
-        let c = Self::center(b);
-        let h = vec3(1., Self::STEP * 0.5, 1.);
-        let lo = c - h;
-        let hi = c + h;
-        let (mut near, mut far) = (-f32::INFINITY, f32::INFINITY);
-        let mut normal = Vec3::ZERO;
-        for axis in 0..3 {
+
+    fn ray_box(origin: Vec3, dir: Vec3, bounds: Deck) -> Option<(f32, Vec3)> {
+        let mut near = f32::NEG_INFINITY;
+        let mut far = f32::INFINITY;
+        let mut face = Vec3::ZERO;
+        for axis in [1, 0, 2] {
             if dir[axis].abs() < 1e-6 {
-                if origin[axis] < lo[axis] || origin[axis] > hi[axis] {
+                // The high face belongs to the next cell on a shared seam.
+                if origin[axis] < bounds.min[axis] || origin[axis] >= bounds.max[axis] {
                     return None;
                 }
                 continue;
             }
-            let a = (lo[axis] - origin[axis]) / dir[axis];
-            let b = (hi[axis] - origin[axis]) / dir[axis];
-            let (t, n) = if a < b {
-                (a, -Vec3::AXES[axis])
-            } else {
-                (b, Vec3::AXES[axis])
-            };
-            if t > near {
-                near = t;
-                normal = n
+            let a = (bounds.min[axis] - origin[axis]) / dir[axis];
+            let b = (bounds.max[axis] - origin[axis]) / dir[axis];
+            if a.min(b) > near {
+                near = a.min(b);
+                face = -dir[axis].signum() * Vec3::AXES[axis];
             }
             far = far.min(a.max(b));
-            if near > far {
+            if far <= near {
                 return None;
             }
         }
-        if far < 0. {
-            None
-        } else if near < 0. {
-            Some((far, -normal))
-        } else {
-            Some((near, normal))
-        }
+        (near >= 0. && far > 0.).then_some((near, face))
     }
-    pub fn target(&self, hero: &Hero) -> Option<Block> {
-        let f = vec3(
-            hero.yaw.sin() * hero.pitch.cos(),
-            hero.pitch.sin(),
-            -hero.yaw.cos() * hero.pitch.cos(),
-        )
-        .normalize_or_zero();
-        let eye = hero.eye();
-        let (_, _, face) = self
-            .blocks
-            .iter()
-            .filter_map(|&b| Self::ray_box(eye, f, b).map(|(t, n)| (t, b, n)))
-            .filter(|(t, _, _)| *t < 9.)
-            .min_by(|a, b| a.0.total_cmp(&b.0))?;
-        let mut cell = self
-            .blocks
-            .iter()
-            .filter_map(|&b| Self::ray_box(eye, f, b).map(|(t, _)| (t, b)))
-            .filter(|(t, _)| *t < 9.)
-            .min_by(|a, b| a.0.total_cmp(&b.0))?
-            .1;
-        if face.x.abs() > 0.5 {
-            cell.x += face.x.signum() as i16;
-        } else if face.z.abs() > 0.5 {
-            cell.z += face.z.signum() as i16;
-        } else {
-            cell.y += face.y.signum() as i8;
-        }
-        Some(cell)
-    }
-    pub fn pick(&self, hero: &Hero) -> Option<Block> {
-        let f = vec3(
-            hero.yaw.sin() * hero.pitch.cos(),
-            hero.pitch.sin(),
-            -hero.yaw.cos() * hero.pitch.cos(),
-        )
-        .normalize_or_zero();
-        self.blocks
-            .iter()
-            .filter_map(|&b| Self::ray_box(hero.eye(), f, b).map(|(t, _)| (t, b)))
-            .filter(|(t, _)| *t < 9.)
+    fn ray(&self, eye: Vec3, dir: Vec3) -> Option<Hit> {
+        std::iter::once(meadow())
+            .chain(islands())
+            .map(|deck| (deck, None))
+            .chain(
+                self.blocks
+                    .iter()
+                    .enumerate()
+                    .map(|(i, b)| (b.deck(), Some(i))),
+            )
+            .filter_map(|(surface, placed)| {
+                let (t, face) = Self::ray_box(eye, dir, surface)?;
+                (t <= BUILD_REACH).then_some((
+                    t,
+                    Hit {
+                        at: eye + dir * t,
+                        face,
+                        surface,
+                        placed,
+                    },
+                ))
+            })
             .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, b)| b)
+            .map(|(_, hit)| hit)
     }
-    fn notice(&mut self, s: &str) {
-        self.notice = s.into();
+    fn hit(&self, hero: &Hero) -> Option<Hit> {
+        self.ray(hero.eye(), look(hero.yaw, hero.pitch))
+    }
+    pub fn aim_point(&self, hero: &Hero) -> Vec3 {
+        self.hit(hero).map_or_else(
+            || hero.eye() + look(hero.yaw, hero.pitch) * BUILD_REACH,
+            |h| h.at,
+        )
+    }
+    pub fn chase_arm(&self, eye: Vec3, arm: Vec3) -> Vec3 {
+        let dir = arm.normalize_or_zero();
+        self.ray(eye, dir).map_or(arm, |h| {
+            dir * arm.length().min((eye.distance(h.at) - 0.18).max(0.05))
+        })
+    }
+    fn notice(&mut self, text: &str) {
+        self.notice = text.into();
         self.notice_until = 2.5;
     }
     pub fn tick(&mut self, dt: f32) {
-        self.notice_until = (self.notice_until - dt as f64).max(0.);
+        self.notice_until = (self.notice_until - dt).max(0.);
+        self.next_repeat = (self.next_repeat - dt).max(0.);
+        self.stroke = (self.stroke - dt).max(0.);
     }
-    pub fn place(&mut self, h: &mut Hero) {
-        let Some(b) = self.target(h) else {
-            self.notice("Look at a block or island edge");
-            return;
-        };
-        if self.blocks.len() >= 112 {
-            self.notice("Bridge limit reached");
-            return;
-        }
-        let k = self.selected as usize;
-        if self.stock[k] == 0 {
-            self.notice("No blocks of this type left");
-            return;
-        }
-        if b.x.abs() > 10 || b.z.abs() > 10 || !(-2..=12).contains(&b.y) {
-            self.notice("Out of building range");
-            return;
-        }
-        if self
-            .blocks
-            .iter()
-            .any(|q| q.x == b.x && q.y == b.y && q.z == b.z)
+    fn available(&self, block: Block) -> Result<(), &'static str> {
+        let cell = block.cell;
+        if !(-LIMIT..LIMIT).contains(&cell.x)
+            || !(-LIMIT..LIMIT).contains(&cell.z)
+            || !(MEADOW as i32..HEIGHT).contains(&cell.y)
         {
-            self.notice("Space is occupied");
-            return;
+            return Err("Outside the build area");
         }
-        let d = Self::deck(b);
-        if d.intersects_body(h.pos + Vec3::Y * 0.1) {
-            self.notice("Step away from the block you are placing");
-            return;
+        let p = block.deck().center();
+        if islands()
+            .iter()
+            .any(|d| p.cmpge(d.min).all() && p.cmplt(d.max).all())
+            || self.blocks.iter().any(|b| b.cell == cell)
+        {
+            return Err("Space occupied");
         }
-        self.blocks.push(Block {
-            kind: self.selected,
-            fixed: false,
-            ..b
-        });
-        self.stock[k] -= 1;
-        h.build_decks = self.decks();
-        self.notice("Block placed");
+        if self.stock.get(block.kind as usize).copied().unwrap_or(0) == 0 {
+            return Err("Out of stock. Choose another material");
+        }
+        Ok(())
     }
-    pub fn remove(&mut self, h: &mut Hero) {
-        let Some(hit) = self.pick(h) else {
-            self.notice("Aim at a placed block");
+    fn candidate(&self, feet: Vec3, hit: Hit) -> Result<Block, &'static str> {
+        let b = Block {
+            cell: hit.cell(),
+            kind: self.selected,
+        };
+        self.available(b)?;
+        if b.deck().intersects_body(feet) {
+            return Err("Step back to leave room for the block");
+        }
+        Ok(b)
+    }
+    fn apply(&mut self, hero: &mut Hero, hit: Option<Hit>, action: Action) {
+        let Some(hit) = hit else {
+            self.notice("Aim at a nearby surface");
             return;
         };
-        if hit.fixed {
-            self.notice("Island foundations are fixed");
-            return;
+        match action {
+            Action::Place => {
+                let b = match self.candidate(hero.pos, hit) {
+                    Ok(b) => b,
+                    Err(reason) => {
+                        self.notice(reason);
+                        return;
+                    }
+                };
+                self.stock[b.kind as usize] -= 1;
+                self.blocks.push(b);
+            }
+            Action::Break => {
+                let Some(i) = hit.placed else {
+                    self.notice("Only placed blocks can be removed");
+                    return;
+                };
+                let b = self.blocks.remove(i);
+                self.stock[b.kind as usize] += 1;
+            }
         }
-        if let Some(i) = self.blocks.iter().position(|b| *b == hit) {
-            let b = self.blocks.remove(i);
-            self.stock[b.kind as usize] = self.stock[b.kind as usize].saturating_add(1);
-            h.build_decks = self.decks();
-            self.notice("Block returned to inventory");
+        hero.build_decks = self.decks();
+        self.notice_until = 0.;
+        self.stroke = REPEAT;
+    }
+    pub fn select(&mut self, keys: &[KeyCode]) {
+        let wheel = mouse_wheel().1;
+        if let Some(i) = keys.iter().take(3).position(|&key| is_key_pressed(key)) {
+            self.selected = i as u8;
+        } else if wheel.abs() > 0.01 {
+            self.selected = (self.selected + if wheel > 0. { 2 } else { 1 }) % 3;
         }
     }
-    pub fn input(&mut self, h: &mut Hero, c: Input) {
-        h.input = c;
-        h.input.attack = false;
-        h.input.hold = false;
-        if c.attack {
-            self.place(h)
+    pub fn cancel_action(&mut self) {
+        self.held_action = None;
+        self.next_repeat = 0.;
+    }
+    pub fn input(&mut self, hero: &mut Hero, c: Input) {
+        // Only a fresh press can start a hold, so clicking a menu button
+        // never destroys a block when the pointer is recaptured.
+        let button = |action| match action {
+            Action::Place => MouseButton::Right,
+            Action::Break => MouseButton::Left,
+        };
+        if let Some(a) = [Action::Break, Action::Place]
+            .into_iter()
+            .find(|&a| is_mouse_button_pressed(button(a)))
+        {
+            self.held_action = Some(a);
+            self.next_repeat = 0.;
+        } else if self
+            .held_action
+            .is_some_and(|a| !is_mouse_button_down(button(a)))
+        {
+            self.cancel_action();
         }
-        if c.hold {
-            self.remove(h)
+        if let Some(action) = self.held_action.filter(|_| self.next_repeat <= 0.) {
+            self.next_repeat = REPEAT;
+            let hit = self.ray(hero.eye(), look(c.yaw, c.pitch));
+            self.apply(hero, hit, action);
         }
     }
-    pub fn render(&self, g: &mut crate::graphics::Graphics, hero: &Hero, time: f32) {
-        for (i, &x) in [-14., 2., 18.].iter().enumerate() {
+    fn outline(g: &mut crate::graphics::Graphics, deck: Deck, thickness: f32, colour: u32) {
+        let half = deck.size() * 0.5 + Vec3::splat(0.005);
+        for axis in 0..3 {
+            let along = Vec3::AXES[axis] * half[axis];
+            let u = (axis + 1) % 3;
+            let v = (axis + 2) % 3;
+            for i in [-1., 1.] {
+                for j in [-1., 1.] {
+                    let q =
+                        deck.center() + Vec3::AXES[u] * half[u] * i + Vec3::AXES[v] * half[v] * j;
+                    g.rod(q - along, q + along, thickness, colour);
+                }
+            }
+        }
+    }
+    fn piece(g: &mut crate::graphics::Graphics, at: Vec3, r: Quat, size: f32, kind: u8) {
+        let (material, shade) = [(3., 1.06), (4., 0.96), (4., 0.72)][kind as usize];
+        g.masonry(at, Vec3::splat(size), r, material, shade);
+        if kind == 2 {
+            // A small rope-bound timber crate, distinct from the plain oak.
+            for axis in [Vec3::X, Vec3::Z] {
+                for d in [-0.29, 0.29] {
+                    let side = axis * d;
+                    for j in [-0.5, 0.5] {
+                        let u = axis.cross(Vec3::Y);
+                        let corner = |p: Vec3| at + r * ((side + p) * size);
+                        g.rod(
+                            corner(u * j - Vec3::Y * 0.5),
+                            corner(u * j + Vec3::Y * 0.5),
+                            size * 0.029,
+                            0xc5a373,
+                        );
+                        g.rod(
+                            corner(Vec3::Y * j - u * 0.5),
+                            corner(Vec3::Y * j + u * 0.5),
+                            size * 0.029,
+                            0xc5a373,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    pub fn render(&self, g: &mut crate::graphics::Graphics, hero: &Hero, _time: f32) {
+        for d in islands() {
+            let centre = d.center();
+            // All visible ledges end at the boundary of the solid foundation.
             g.masonry(
-                vec3(x, 3.58, 0.),
-                vec3(9.0, 1.55, 9.0),
+                centre - Vec3::Y * 0.12,
+                d.size() - Vec3::Y * 0.24,
                 Quat::IDENTITY,
                 3.,
-                0.77,
+                0.84,
             );
             g.masonry(
-                vec3(x, 4.39, 0.),
-                vec3(8.12, 0.08, 8.12),
+                d.top() - Vec3::Y * 0.12,
+                vec3(8., 0.24, 8.),
                 Quat::IDENTITY,
-                5.,
-                0.89,
+                3.,
+                1.12,
             );
-            for side in [-1., 1.] {
-                g.rod(
-                    vec3(x + side * 3.78, 4.43, -3.78),
-                    vec3(x + side * 3.78, 4.43, 3.78),
-                    0.027,
-                    if i == 0 { 0x86ddcb } else { 0xc4a368 },
-                );
-                g.rod(
-                    vec3(x - 3.78, 4.43, side * 3.78),
-                    vec3(x + 3.78, 4.43, side * 3.78),
-                    0.027,
-                    0xc4a368,
-                );
+            for sign in [-1., 1.] {
+                for axis in [Vec3::X, Vec3::Z] {
+                    let side = axis.cross(Vec3::Y);
+                    let edge = d.top() + axis * sign * 3.88 + Vec3::Y * 0.004;
+                    g.rod(edge - side * 3.88, edge + side * 3.88, 0.014, 0xb69963);
+                    for i in -3..=3 {
+                        let tick = d.top() + side * i as f32 + Vec3::Y * 0.004;
+                        g.rod(
+                            tick + axis * sign * 3.78,
+                            tick + axis * sign * 4.,
+                            0.009,
+                            0xffdfad,
+                        );
+                    }
+                }
             }
         }
-        for b in &self.blocks {
-            let at = Self::center(*b);
-            let (material, shade) = match b.kind {
-                0 => (3., 0.92),
-                1 => (4., 1.04),
-                _ => (5., 0.96),
+        for &b in &self.blocks {
+            Self::piece(g, b.deck().center(), Quat::IDENTITY, 1., b.kind);
+        }
+        if let Some(hit) = self.hit(hero) {
+            if let Some(index) = hit.placed {
+                Self::outline(g, self.blocks[index].deck(), 0.007, 0x26201b);
+            }
+            let ghost = Block {
+                cell: hit.cell(),
+                kind: self.selected,
             };
-            g.masonry(
-                at,
-                vec3(1.96, Self::STEP, 1.96),
-                Quat::IDENTITY,
-                material,
-                shade,
-            );
-            if !b.fixed && b.kind == 2 {
-                g.rod(
-                    at - Vec3::X * 0.74 + Vec3::Y * 0.332,
-                    at + Vec3::X * 0.74 + Vec3::Y * 0.332,
-                    0.019,
-                    0xb99b6a,
-                );
-                g.rod(
-                    at - Vec3::Z * 0.74 + Vec3::Y * 0.332,
-                    at + Vec3::Z * 0.74 + Vec3::Y * 0.332,
-                    0.019,
-                    0xb99b6a,
-                );
-            }
-        }
-        if let Some(b) = self.target(hero) {
-            let c = Self::center(b);
-            let x = 0.99;
-            let y = Self::STEP * 0.51;
-            let tone = if b.x.abs() <= 10
-                && b.z.abs() <= 10
-                && (-2..=12).contains(&b.y)
-                && !self
-                    .blocks
-                    .iter()
-                    .any(|q| q.x == b.x && q.y == b.y && q.z == b.z)
-            {
-                0x98e1c1
+            let tone = if self.candidate(hero.pos, hit).is_ok() {
+                0x93f5ca
             } else {
-                0xef9281
+                0xff8069
             };
-            let corners = [
-                vec3(-x, -y, -x),
-                vec3(x, -y, -x),
-                vec3(x, -y, x),
-                vec3(-x, -y, x),
-                vec3(-x, y, -x),
-                vec3(x, y, -x),
-                vec3(x, y, x),
-                vec3(-x, y, x),
-            ];
-            for (a, d) in [
-                (0, 1),
-                (1, 2),
-                (2, 3),
-                (3, 0),
-                (4, 5),
-                (5, 6),
-                (6, 7),
-                (7, 4),
-                (0, 4),
-                (1, 5),
-                (2, 6),
-                (3, 7),
-            ] {
-                g.rod(c + corners[a], c + corners[d], 0.025, tone);
-            }
+            Self::outline(g, ghost.deck(), 0.014, tone);
         }
-        let _ = time;
+    }
+    pub fn hand_motion(&self) -> f32 {
+        (self.stroke / REPEAT * std::f32::consts::PI).sin()
     }
     pub fn held(&self, g: &mut crate::graphics::Graphics, anchor: Vec3, rotation: Quat) {
-        let material = [3., 4., 5.][self.selected.min(2) as usize];
-        g.masonry(
-            anchor + rotation * vec3(0., 0.17, -0.12),
-            vec3(0.14, 0.14, 0.14),
+        Self::piece(
+            g,
+            anchor + rotation * vec3(-0.018, 0.105, -0.045),
             rotation,
-            material,
-            0.96,
+            0.148,
+            self.selected,
         );
     }
     pub fn inventory(&mut self, u: &crate::ui::Ui) {
@@ -368,7 +432,7 @@ impl Sandbox {
                 if active { 0x514333 } else { 0x23211e },
                 if active { 0xe6c388 } else { 0x6a604e },
             );
-            u.label(["STONE", "OAK", "ROPE"][i], x + 82., 318., 20., 0xf5ead3);
+            u.label(MATERIALS[i], x + 82., 318., 20., 0xf5ead3);
             u.label(&format!("{} left", counts[i]), x + 82., 354., 17., 0xdccbab);
             if u.button(
                 &format!("Select  {}", i + 1),
@@ -389,93 +453,90 @@ impl Sandbox {
             0xe6c388,
         );
     }
-    pub fn hud(&self, u: &crate::ui::Ui) {
-        let count = self.counts();
-        u.shade(24., 24., 322., 104., 0x100f10, 0.91, 0.55, false);
-        u.rect(24., 24., 3., 104., 0xe6c388);
-        u.text("BRIDGEWORKS", 44., 49., 24., 0xf5ead3, false);
+    pub fn hud(&self, u: &crate::ui::Ui, hero: &Hero, autorun: bool) {
+        use crate::ui::{CREAM, GOLD, NIGHT};
+        u.shade(24., 24., 308., 79., NIGHT, 0.90, 0.35, false);
+        u.rect(24., 24., 3., 79., GOLD);
+        u.text("Creative Build", 44., 48., 25., CREAM, false);
         u.text(
             &format!(
-                "Stone   {}     Timber   {}     Rope   {}",
-                count[0], count[1], count[2]
+                "{} placed    /    {} remaining",
+                self.blocks.len(),
+                self.stock.iter().sum::<u8>()
             ),
             44.,
-            79.,
-            18.,
-            0xdccbab,
+            80.,
+            17.,
+            GOLD,
             false,
         );
-        u.shade(430., 642., 420., 59., 0x100f10, 0.86, 0., false);
-        for i in 0..3 {
-            let x = 520. + i as f32 * 102.;
+        u.shade(945., 24., 310., 90., NIGHT, 0.36, 0.89, false);
+        u.label(
+            "Right click   Place     Left click   Break",
+            1100.,
+            43.,
+            17.,
+            CREAM,
+        );
+        u.label(
+            "1–3 or scroll   Select     E   Inventory",
+            1100.,
+            69.,
+            16.,
+            GOLD,
+        );
+        u.label(
+            "C   Return to island      Esc   Menu",
+            1100.,
+            94.,
+            16.,
+            CREAM,
+        );
+        if autorun {
+            u.label("N    AUTO-RUN", 640., 52., 16., GOLD)
+        }
+        for (i, name) in MATERIALS.iter().enumerate() {
+            let x = 431. + i as f32 * 142.;
             let active = self.selected as usize == i;
             u.frame(
-                x - 37.,
-                648.,
-                73.,
-                44.,
-                if active { 0x514333 } else { 0x171717 },
-                if active { 0xe6c388 } else { 0x6a604e },
-            );
-            u.label(
-                &format!("{}  {}", i + 1, ["STONE", "OAK", "ROPE"][i]),
                 x,
-                670.,
-                13.,
-                if active { 0xffdc9a } else { 0xe5ded2 },
-            );
-        }
-        u.shade(282., 105., 716., 46., 0x100f10, 0.84, 0.22, false);
-        u.label(
-            "Place  Left click       Remove  Right click       Material  1–3       Esc  Menu",
-            640.,
-            128.,
-            19.,
-            0xf5ead3,
-        );
-        if self.notice_until > 0. || self.blocks.len() == 48 {
-            u.shade(423., 160., 434., 35., 0x100f10, 0.82, 0., false);
-            u.label(
-                &format!("{}    /    {} blocks", self.notice, self.blocks.len() - 48),
                 640.,
-                178.,
-                17.,
-                0xe6c388,
+                134.,
+                57.,
+                if active { 0x493928 } else { NIGHT },
+                if active { GOLD } else { 0x756754 },
+            );
+            if active {
+                u.rect(x, 639., 134., 3., GOLD);
+            }
+            u.text(
+                &format!("{}   {name}", i + 1),
+                x + 12.,
+                668.,
+                18.,
+                if active { GOLD } else { CREAM },
+                false,
+            );
+            u.label(
+                &self.stock[i].to_string(),
+                x + 110.,
+                668.,
+                19.,
+                if self.stock[i] == 0 { 0xf29274 } else { CREAM },
             );
         }
-    }
-    #[cfg(test)]
-    pub fn assert_connected(&self) -> bool {
-        use std::collections::HashSet;
-        let mut seen: HashSet<_> = self
-            .blocks
-            .iter()
-            .filter(|b| b.fixed)
-            .map(|b| (b.x, b.y, b.z))
-            .collect();
-        if seen.is_empty() {
-            return false;
-        }
-        loop {
-            let before = seen.len();
-            for b in &self.blocks {
-                if [
-                    (-1, 0, 0),
-                    (1, 0, 0),
-                    (0, -1, 0),
-                    (0, 1, 0),
-                    (0, 0, -1),
-                    (0, 0, 1),
-                ]
-                .iter()
-                .any(|d| seen.contains(&(b.x + d.0, b.y + d.1, b.z + d.2)))
-                {
-                    seen.insert((b.x, b.y, b.z));
-                }
-            }
-            if seen.len() == before {
-                return seen.len() == self.blocks.len();
-            }
+        let hint = if self.notice_until > 0. {
+            &self.notice
+        } else if hero.pos.y < ISLAND_TOP - 0.1 {
+            "Build from the ground or press C to return"
+        } else if self.blocks.is_empty() {
+            "Hold Shift at an edge and aim at its side to bridge"
+        } else {
+            ""
+        };
+        if !hint.is_empty() {
+            u.shade(420., 588., 440., 32., NIGHT, 0.83, 0.61, false);
+            u.label(hint, 640., 604., 17., CREAM);
         }
     }
 }
@@ -485,9 +546,10 @@ mod tests {
     #[test]
     fn starts_with_three_islands_and_small_finite_inventory() {
         let b = Sandbox::default();
-        assert_eq!(b.blocks.len(), 48);
+        assert_eq!(islands().len(), 3);
+        assert!(b.blocks.is_empty());
         assert_eq!(b.stock, [22, 30, 12]);
-        assert!(b.assert_connected());
+        assert_eq!(b.decks().len(), islands().len() + 1);
         assert_eq!(b.counts(), [22, 30, 12]);
     }
     #[test]
@@ -508,49 +570,31 @@ mod tests {
         h.pos = vec3(-14., 5., 0.);
         h.yaw = std::f32::consts::FRAC_PI_2;
         h.pitch = -0.55;
-        let mut staged = false;
-        for _ in 0..8 {
-            let Some(target) = b.target(&h) else {
-                h.pitch = 0.06;
-                continue;
-            };
-            if b.blocks
-                .iter()
-                .any(|v| v.x == target.x && v.y == target.y && v.z == target.z)
-            {
-                h.pitch = 0.10;
-                continue;
-            }
-            b.selected = 1;
-            b.place(&mut h);
-            staged = true;
-            break;
-        }
-        assert!(staged);
+        let hit = b.hit(&h).expect("starting island surface");
+        let target = b.candidate(h.pos, hit).unwrap();
+        assert_eq!(target.deck().min.y, hit.surface.max.y);
+        b.selected = 1;
+        b.apply(&mut h, Some(hit), Action::Place);
         assert_eq!(b.stock[1], 29);
-        assert!(b.assert_connected());
         let placed = *b.blocks.last().unwrap();
-        let aim = Sandbox::center(placed) - Vec3::Y * 0.25 - h.eye();
+        assert_eq!(target, placed);
+        let aim = placed.deck().center() - Vec3::Y * 0.25 - h.eye();
         h.yaw = aim.x.atan2(-aim.z);
         h.pitch = aim.y.atan2(aim.xz().length());
-        assert_eq!(b.pick(&h), Some(placed));
-        b.remove(&mut h);
+        let hit = b.hit(&h).unwrap();
+        assert_eq!(hit.placed.map(|i| b.blocks[i]), Some(placed));
+        b.apply(&mut h, Some(hit), Action::Break);
         assert_eq!(b.stock[1], 30);
     }
 
     #[test]
     fn build_islands_support_walks_jumps_and_landings() {
         let b = Sandbox::default();
-        let start = b
-            .blocks
-            .iter()
-            .find(|p| p.x == -7 && p.z == 0)
-            .copied()
-            .unwrap();
+        let start = islands()[0].top();
         let mut h = Hero::new(7, "Builder".into(), 0);
         h.build_mode = true;
         h.build_decks = b.decks();
-        h.pos = Sandbox::center(start) + Vec3::Y * 0.325;
+        h.pos = start;
         h.yaw = std::f32::consts::FRAC_PI_2;
         h.input = Input {
             yaw: h.yaw,

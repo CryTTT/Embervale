@@ -502,8 +502,9 @@ impl Graphics{
    let limit=ARENA_LIMIT+0.35;
    for j in [0,2]{if (eye[j]+arm[j]).abs()>limit{arm*=((limit*arm[j].signum()-eye[j])/arm[j]).clamp(0.07,1.)}}
  }
+ if let Some(scene)=building {arm=scene.chase_arm(eye,arm);}
  cam.position=eye+arm;cam.position.y=cam.position.y.max(0.32);
- cam.target=if view==1{aim_point(me)}else{eye-Y*0.38};
+ cam.target=if let Some(scene)=building{scene.aim_point(me)}else if view==1{aim_point(me)}else{eye-Y*0.38};
  }
  let dt=if self.last_time>0.{(time-self.last_time).clamp(0.0005,0.05)}else{1./60.};
  self.last_time=time;
@@ -614,7 +615,7 @@ impl Graphics{
  (anchor,r)
  };
  #[cfg(skinned)]
- let (anchor,r)=self.draw_hands(me,item,eye,time,sway);
+ let (anchor,r)=self.draw_hands(me,item,eye,time,sway,building.map(|scene|scene.hand_motion()));
  if let Some(scene)=building{scene.held(self,anchor,r);}
  for (index,batch) in self.batches[first..self.active_batches].iter_mut().enumerate(){
      let skip=if index==0{start}else{0};

@@ -585,6 +585,7 @@ impl Graphics {
         eye: Vec3,
         t: f32,
         sway: f32,
+        build_stroke: Option<f32>,
     ) -> (Vec3, Quat) {
         let turn = Quat::from_rotation_y(-p.yaw) * Quat::from_rotation_x(p.pitch);
         let fit = (screen_width() / screen_height().max(1.) / 1.45).min(1.);
@@ -599,7 +600,12 @@ impl Graphics {
             0.,
         );
         let recoil = vec3(hit.lean.x * 0.052, -hit.brace * 0.046, hit.lean.y * 0.048);
-        let (offset, local) = if item == 2 {
+        let (offset, local) = if let Some(push) = build_stroke {
+            (
+                vec3(0.36 - push * 0.084, -0.298 - push * 0.045, -0.62 - push * 0.14),
+                Quat::from_rotation_y(0.48) * Quat::from_rotation_x(0.08 - push * 0.32),
+            )
+        } else if item == 2 {
             let offset = vec3(
                 -0.355 + 0.18 * act.aim,
                 -0.244 + 0.125 * act.aim,

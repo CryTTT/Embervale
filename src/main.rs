@@ -27,15 +27,18 @@ impl Client{
      self.solo(false);
      self.in_build=true;
      self.sandbox=build::Sandbox::default();
+     if self.view==2 { self.view=0; }
+     self.return_to_island();
+ }
+ fn return_to_island(&mut self){
      if let Some(i)=self.actual.at(self.id){
          let h=&mut self.actual.p[i];
-         h.build_mode=true;
-         h.build_decks=self.sandbox.decks();
-         h.pos=vec3(-14.,5.,0.);
-         h.yaw=std::f32::consts::FRAC_PI_2;
-         h.pitch=-0.52;
-         h.input=Input{yaw:h.yaw,pitch:h.pitch,..Default::default()};
+         self.sandbox.spawn(h);
          self.controls=h.input;
+         self.autorun=false;
+         self.mouse.reset();
+         self.last_w=-1.;
+         self.panel=Panel::None;
      }
  }
  fn new()->Self{
@@ -97,7 +100,7 @@ fn manual_movement_overrides_run_until_both_keys_are_up(){
 fn input(mut state:NonSendMut<Client>){
  let s=&mut *state;
  s.dt=if s.smoke{1./60.}else{get_frame_time().clamp(0.0001,0.1)};s.ui.resize();
- if s.in_build{s.sandbox.tick(s.dt);}
+ if s.in_build && s.panel==Panel::None{s.sandbox.tick(s.dt);}
  if s.motion_review{playtest::motion_review(s);return}
  if s.playtest{playtest::drive(s);return}
  if s.dragging && (!matches!(s.panel,Panel::Help|Panel::Pause)||is_key_pressed(K::Escape)) {
@@ -129,7 +132,7 @@ fn input(mut state:NonSendMut<Client>){
  if let Some(i)=me.course {
      let (yaw,pitch)=course::facing(i);
      s.controls.yaw=yaw;s.controls.pitch=pitch;
- }else if relocated && me.enemy==0{
+ }else if relocated && me.enemy==0 && !s.in_build{
      s.controls.yaw=me.id as f32*2.4+std::f32::consts::PI;s.controls.pitch=-0.06;
  }
  s.panel=if me.enemy==0 && me.result==0 && s.host.as_ref().is_some_and(net::Host::is_online)
@@ -146,24 +149,25 @@ fn input(mut state:NonSendMut<Client>){
      if s.panel==Panel::None{s.tell(if s.autorun{"Auto-run on"}else{"Auto-run off"})}
  }
  if s.panel==Panel::None&&me.invite==0&&me.result==0{
- if is_key_pressed(K::T)||is_key_pressed(K::Enter){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
+ if s.in_build&&is_key_pressed(K::C){s.return_to_island();return}
+ else if !s.in_build&&(is_key_pressed(K::T)||is_key_pressed(K::Enter)){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
  else if is_key_pressed(K::E){s.picked=None;s.panel=Panel::Inventory}
  else if me.enemy==0&&s.hosting_room()&&is_key_pressed(K::I){s.panel=Panel::Share;s.until=0.}
- else if me.enemy==0&&is_key_pressed(K::P){s.panel=Panel::Players}
- else if me.enemy==0&&is_key_pressed(K::F){
+ else if !s.in_build&&me.enemy==0&&is_key_pressed(K::P){s.panel=Panel::Players}
+ else if !s.in_build&&me.enemy==0&&is_key_pressed(K::F){
  let nearest=s.actual.p.iter().filter(|p|p.id!=s.id&&p.enemy==0&&p.pos.distance(me.pos)<4.).min_by(|a,b|a.pos.distance(me.pos).total_cmp(&b.pos.distance(me.pos)));
  if let Some(p)=nearest{s.challenge(p.id)}else{s.panel=Panel::Players}
  }
  else if me.enemy==0&&is_key_pressed(K::G)&&!s.in_build{s.cmd(Cmd::Course);return}
  else if me.course.is_some()&&is_key_pressed(K::C){s.cmd(Cmd::Checkpoint);return}
- else if me.enemy==0&&is_key_pressed(K::R){s.queue();return}
- else if me.enemy==0&&is_key_pressed(K::M)&&!me.queue{s.mode=(s.mode+1)%3}
+ else if !s.in_build&&me.enemy==0&&is_key_pressed(K::R){s.queue();return}
+ else if !s.in_build&&me.enemy==0&&is_key_pressed(K::M)&&!me.queue{s.mode=(s.mode+1)%3}
  if is_key_pressed(K::Minus)||is_key_pressed(K::Equal){
      s.settings.set_percent(s.settings.view().percent+if is_key_pressed(K::Equal){1.}else{-1.});
      if !s.smoke{s.settings.save()}
      s.tell(&format!("Mouse sensitivity   {:.1}%",s.settings.view().percent));
  }
- if is_key_pressed(K::F5)||is_key_pressed(K::V){s.view=(s.view+1)%3;s.tell(["First person","Third person","Front view"][s.view as usize])}
+ if is_key_pressed(K::F5)||is_key_pressed(K::V){s.view=(s.view+1)%if s.in_build{2}else{3};s.tell(["First person","Third person","Front view"][s.view as usize])}
  }else if s.panel==Panel::Inventory&&is_key_pressed(K::E){s.panel=Panel::None}
  s.capture();
  let c=&mut s.controls;
@@ -180,12 +184,12 @@ fn input(mut state:NonSendMut<Client>){
          c.z=if (152..=171).contains(&frame){1.}else{0.};
      }
      c.attack=matches!(frame,60|148|181);
-     if frame>=195{c.z=0.;c.sprint=false;c.pitch=-0.26;}
+     if frame>=195{c.z=0.;c.sprint=false;if !s.in_build{c.pitch=-0.26;}}
      c.hold=(73..83).contains(&frame)||frame==110;
      return
  }
- if s.in_build && s.panel==Panel::None {
-     for (i,key) in KEYS.iter().take(3).enumerate(){if is_key_pressed(*key){s.sandbox.selected=i as u8;}}
+ if s.in_build && matches!(s.panel,Panel::None|Panel::Inventory) {
+     s.sandbox.select(&KEYS);
  }
  if s.grab{
  let view=s.settings.view();
@@ -206,13 +210,11 @@ fn input(mut state:NonSendMut<Client>){
  let wheel=mouse_wheel().1;if wheel.abs()>0.01{c.slot=s.settings.hotbars.scroll(&me,c.slot,wheel)}
  }
  }
- if s.in_build && s.panel==Panel::None {
-     c.attack=is_mouse_button_pressed(MouseButton::Left);
-     c.hold=is_mouse_button_pressed(MouseButton::Right);
-     c.drop=false;
-     let command=*c;
-     if let Some(i)=s.actual.at(s.id){s.sandbox.input(&mut s.actual.p[i],command);}
-     c.attack=false;c.hold=false;
+ if s.in_build {
+     c.attack=false;c.hold=false;c.drop=false;
+     if s.grab {
+         if let Some(i)=s.actual.at(s.id){s.sandbox.input(&mut s.actual.p[i],*c);}
+     } else {s.sandbox.cancel_action();}
  }
 }
 fn simulation(mut state:NonSendMut<Client>){
@@ -393,7 +395,7 @@ fn render(mut state:NonSendMut<Client>){
  u.frame(x-74.,y-18.,148.,32.,NIGHT,0x5e7292);u.label(&p.name,x,y-2.,23.,GOLD);
  }
  if s.in_build {
-     s.sandbox.hud(u);
+     s.sandbox.hud(u,&me,s.autorun);
  }else if let Some(step)=me.course {
      u.trail_hud(&me,step,s.autorun,s.settings.auto_sprint);
  }else{
@@ -473,19 +475,19 @@ fn render(mut state:NonSendMut<Client>){
          }
      }
  }else{
-     u.label(if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
+     u.label(if s.in_build{"Right click   Place      Left click   Break      Shift   Sneak"}else if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
  }
  s.settings.sprint_button(u,360.,382.,s.smoke);
  if u.button(if s.autorun{"Auto-run ON   [N]"}else{"Auto-run OFF   [N]"},652.,382.,268.,40.,s.autorun){s.autorun=!s.autorun}
  else if lobby&&s.hosting_room()&&u.button("Invite friends",446.,432.,388.,48.,true){s.panel=Panel::Share;s.until=0.}
  else if !(lobby&&s.hosting_room())&&u.button("Resume",446.,432.,388.,48.,true){s.panel=Panel::None}
  else if u.button("Toggle fullscreen",446.,484.,388.,46.,false){s.fullscreen()}
- else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,536.,388.,46.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
+ else if u.button(if s.in_build{"Return to island   [C]"}else if lobby{"Players"}else{"Forfeit duel"},446.,536.,388.,46.,false){if s.in_build{s.return_to_island()}else if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
  else if u.button(if s.hosting_room(){"Close room and leave"}else if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,588.,388.,46.,false){s.home()}
  }else if s.panel==Panel::Inventory{
  if s.in_build{s.sandbox.inventory(u)}else{s.equipment_panel(&me)}
  return
- }else if s.panel==Panel::Players||is_key_down(K::Tab){
+ }else if s.panel==Panel::Players||(!s.in_build&&is_key_down(K::Tab)){
  u.fade();u.frame(342.,42.,596.,636.,NIGHT,GOLD);u.label("Players",640.,90.,43.,GOLD);
  u.label(&format!("{}    /    {} connected",MODES[s.mode],s.actual.p.len()),640.,134.,17.,CREAM);
  let mut target=None;

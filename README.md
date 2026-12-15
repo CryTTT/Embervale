@@ -73,7 +73,18 @@ Choose **Sky Trail** or press **G** in the lobby. Follow the arrows through 120 
 
 ### Creative Build
 
-Choose **Creative Build** on the main menu to explore a three-island valley and build bridges between the islands. Walk and jump on the actual block collision surfaces. The starter kit has a finite supply of stone, oak and rope pieces; each piece must attach to an island or existing bridge. A green outline marks a valid placement; red marks an occupied or out-of-range cell. Left click places the selected piece, right click removes a placed piece and returns it to your stock. Press **1–3** or **E** to select materials. Press **Esc** for the game menu. This is currently a local sandbox; it does not persist creations or share them over the internet.
+Select **Creative Build** on the title screen. You start on the western island with 22 stone, 30 oak and 12 rope-bound blocks. Your first project can be a bridge across both gaps.
+
+| Action | Input |
+| --- | --- |
+| Place a cube | **Right-click** the top, side or underside of a nearby surface. You can also build on the meadow. |
+| Break and recover a cube | **Left-click** a block you placed. The foundations and meadow are permanent. |
+| Build or break repeatedly | Hold the corresponding button. Each edit uses the face under your crosshair. |
+| Choose material | **1–3**, mouse wheel, or **E** for the material inventory |
+| Return to the starting island | **C** or **Esc → Return to island** |
+| Switch camera | **V** or **F5** alternates between first person and rear chase while building. |
+
+To bridge at the same height, turn to face the island, hold **Shift** and back up to its edge. Look down at the exposed side, then hold **right-click** as you continue backing up. A green outline shows the next one-metre cube. Red means the position is blocked, beyond the boundary or out of stock. You can reach up to five metres. Building is local to this computer.
 
 ## Build the game from source
 

@@ -26,7 +26,7 @@ For the verified Windows package and multiplayer checks, run:
 .\Publish-Game.ps1 -Destination ..\..\outputs -LocalProfile -Internet
 ```
 
-Play `m\outputs\Embervale.exe`. On the title screen choose **Creative Build**. WASD and mouse move and aim, Space jumps, 1–3 select a material, left click places and right click removes. Use E for the material inventory and Esc for the menu. V cycles first-person, rear chase and front view. The current build is local only; the three duel activities continue to support internet rooms and chat.
+Play `m\outputs\Embervale.exe`. On the title screen choose **Creative Build**. WASD and mouse move and aim, Space jumps, 1–3 or scroll selects a material, right-click places and left-click removes. Hold either button to repeat. Use E for the material inventory, C to return to the first island and Esc for the menu. V switches between first person and rear chase in the sandbox. The three duel activities also support front view, internet rooms and chat.
 
 ## Best next improvements
 
