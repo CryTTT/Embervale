@@ -8,6 +8,7 @@
 - Build and release steps, the output path, and checked-in screenshots are recorded in `docs/RELEASING.md` and the root `README.md`.
 - Published release: [`v0.5.0`](https://github.com/CryTTT/Embervale/releases/tag/v0.5.0), tagged at tested source commit `aae0449887268527892c2e0d31568dad0f6114cf` on `main` and `codex/embervale-polish`.
 - The current development branch is version `0.6.0`; its valley and terrain changes are pushed to GitHub source but have not been packaged or released.
+- Compiled local 0.6.0 development executable: `C:\Users\user\Documents\Codex\2026-12-12\m\work\native\target\release\embervale.exe`. Run this build to try the new terrain movement. `m\outputs\Embervale.exe` is still the published 0.5.0 build.
 - Release ZIP: `C:\Users\user\Documents\Codex\2026-12-12\m\release-staging\Embervale-Windows-x64.zip`. Its SHA-256 is `1a21dbc24dca05ed3e43a20e7201b6058d76c70df3bddca3a456babd6977595d`.
 - Latest handover messages are in `C:\Users\user\Documents\Codex\2026-12-12\m\work\Embervale-Team\messages`. Antigravity last acknowledged the handoff from `9ee20bc`; sync its in-progress valley branch from the latest `origin/main` before integrating. Read the newest mailbox note for current shared terrain API details.
 
