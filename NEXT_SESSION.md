@@ -6,7 +6,7 @@ Embervale is a Windows native Rust game using Bevy 0.15.3 to schedule its simula
 
 Version 0.4.0 adds a local Creative Build sandbox, a geometric valley terrain pass, and a three-character selection roster. The build mode uses three solid islands, a finite stock of stone, oak and rope pieces, adjacent placement, removal/refunds, a placement outline, and collision that supports walking, jumping and landing. It is a local prototype and does not save or synchronize building. `assets/valley/README.txt` records the two new CC0 texture sources.
 
-The duel modes still use the existing authoritative 120 Hz world simulation. Reach, fishing-rod interruption, hotbar rebinding, animation choreography, parkour collision and internet relay checks were improved in the commits immediately before this release.
+The duel modes still use the existing authoritative 120 Hz world simulation. Reach, fishing-rod interruption, hotbar rebinding, animation choreography, parkour collision and internet relay checks were improved in the commits immediately before this release. The saved Auto-sprint switch (Z) requests the same forward sprint as holding Ctrl. The temporary Auto-run switch (N) also supplies a forward input. Keep them independent.
 
 ## Build and play
 

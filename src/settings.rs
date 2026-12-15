@@ -85,6 +85,9 @@ impl View {
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Copy)]
 pub struct Settings {
+    // Shared across camera profiles. Auto-run is a separate, temporary input.
+    #[serde(default)]
+    pub auto_sprint: bool,
     #[serde(default)]
     pub hotbars: crate::hotbar::Layouts,
     #[serde(flatten)]
@@ -102,6 +105,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            auto_sprint: false,
             hotbars: crate::hotbar::Layouts::default(),
             custom: View::default(),
             launch: Launch::Low,
@@ -113,6 +117,18 @@ impl Default for Settings {
     }
 }
 impl Settings {
+    pub fn toggle_sprint(&mut self, smoke: bool) {
+        self.auto_sprint = !self.auto_sprint;
+        if !smoke {
+            self.save();
+        }
+    }
+    pub fn sprint_button(&mut self, ui: &Ui, x: f32, y: f32, smoke: bool) {
+        let label = if self.auto_sprint { "Auto-sprint ON   [Z]" } else { "Auto-sprint OFF   [Z]" };
+        if ui.button(label, x, y, 268., 40., self.auto_sprint) {
+            self.toggle_sprint(smoke)
+        }
+    }
     pub fn view(&self) -> View {
         if self.use_match {
             self.matched.unwrap_or(self.custom)

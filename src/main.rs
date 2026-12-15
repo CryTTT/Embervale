@@ -107,6 +107,11 @@ fn input(mut state:NonSendMut<Client>){
  s.just_chat=false;
  if is_key_pressed(K::B)&&matches!(s.panel,Panel::None|Panel::Home){s.silent=!s.silent;if !s.silent{audio::cue(0)}s.tell(if s.silent{"Sound off"}else{"Sound on"})}
  if is_key_pressed(K::F11){s.fullscreen()}
+ if is_key_pressed(K::Z) && matches!(s.panel,Panel::Home|Panel::Help|Panel::None|Panel::Pause)
+     && s.actual.get(s.id).is_none_or(|p|p.invite==0 && p.result==0) {
+     s.settings.toggle_sprint(s.smoke);
+     if s.panel==Panel::None{s.tell(if s.settings.auto_sprint{"Auto-sprint on"}else{"Auto-sprint off"})}
+ }
  if let Some(l)=&s.net{
  let mut err=None;
  if let Some(msg)=l.poll(){match msg{Ok((id,w))=>{s.actual=w;s.id=id;if s.panel==Panel::Wait{s.panel=Panel::None}},Err(e)=>err=Some(e)}}
@@ -191,7 +196,9 @@ fn input(mut state:NonSendMut<Client>){
  aim::turn(c,delta,view.radians_per_count(),keyboard*s.dt);
  c.z=forward_axis(is_key_down(K::W),is_key_down(K::S),s.autorun);c.x=axis(K::D,K::A);
  if is_key_pressed(K::W){c.tapped=get_time()-s.last_w<0.35;s.last_w=if c.tapped{-1.}else{get_time()}}
- c.sprint=is_key_down(K::LeftControl)||(view.sprint_j&&is_key_down(K::J))||(s.autorun&&c.z>0.8);c.shift=is_key_down(K::LeftShift);
+ c.shift=is_key_down(K::LeftShift);
+ c.sprint=c.z>=0.8 && !c.shift && (s.settings.auto_sprint || s.autorun
+     || is_key_down(K::LeftControl) || (view.sprint_j&&is_key_down(K::J)));
  c.jump|=is_key_pressed(K::Space)||is_key_down(K::Space);c.attack|=is_mouse_button_pressed(MouseButton::Left)||(!view.sprint_j&&is_key_pressed(K::J));
  c.hold=is_mouse_button_down(MouseButton::Right)||is_key_down(K::K);c.drop|=is_key_pressed(K::Q);
  if me.enemy!=0 {
@@ -221,7 +228,7 @@ fn simulation(mut state:NonSendMut<Client>){
          s.local_swing=0.22
      }
  }
- let edge=s.actual.get(s.id).is_some_and(|p|p.enemy!=0 && p.input.slot!=s.controls.slot) || [K::W,K::S,K::A,K::D,K::LeftControl,K::J,K::LeftShift,K::Space,K::N].into_iter()
+ let edge=s.actual.get(s.id).is_some_and(|p|p.enemy!=0 && p.input.slot!=s.controls.slot) || [K::W,K::S,K::A,K::D,K::LeftControl,K::J,K::LeftShift,K::Space,K::N,K::Z].into_iter()
      .any(|k|is_key_pressed(k)||is_key_released(k))
      ||is_mouse_button_pressed(MouseButton::Right)||is_mouse_button_released(MouseButton::Right);
  let send=s.net.is_none()||get_time()>=s.next_send||s.controls.attack||s.controls.drop||edge;
@@ -319,6 +326,7 @@ fn render(mut state:NonSendMut<Client>){
  s.gfx.showcase(s.skin,s.mode,now as f32);
  let before=s.panel;
  let event=s.ui.menu(&s.name,s.skin,&mut s.mode,s.settings.difficulty,s.settings.launch,before==Panel::Home);
+ if before==Panel::Home{s.settings.sprint_button(&s.ui,981.,594.,s.smoke)}
  if event!=0&&!s.silent{audio::cue(0)}
  match event{
  1=>s.solo(true),2=>s.solo(false),3=>s.host_room(),18=>s.enter_build(),4|17=>{s.panel=if event==4{Panel::Connect}else{Panel::Lan};s.buf.clear();s.error.clear();clear_input_queue()},
@@ -346,7 +354,8 @@ fn render(mut state:NonSendMut<Client>){
  u.rect(360.,327.,560.,1.,0x6b5946);
  let rows=[("Move and aim","WASD and mouse"),("Auto-run toggle","N / pause menu"),("Mouse sensitivity","- / +"),("Sprint / sneak",if s.settings.view().sprint_j{"J, Ctrl or double W / Shift"}else{"Ctrl or double W / Shift"}),("Jump","Space"),("Strike","Left click"),("Block or draw bow","Hold right click"),("Cast / reel rod","Equip rod, right click"),("Trail / checkpoint","G / C in the lobby"),("Hotbar / inventory","1-9 or scroll / E"),("Drop equipment","Q"),("Change view","F5 or V"),("Chat / player list","T / Tab"),("Challenge / players / invite","F / P / I"),("Change mode / queue","M / R"),("Fullscreen / menu","F11 / Esc")];
  for (i,(a,b)) in rows.iter().enumerate(){let y=344.+i as f32*18.;u.text(a,366.,y,17.,CREAM,false);u.text(b,638.,y,17.,0xd2bd9b,false)}
- if u.button("Back",530.,640.,220.,44.,true){s.home()}
+ s.settings.sprint_button(u,360.,644.,s.smoke);
+ if u.button("Back",652.,644.,268.,40.,true){s.home()}
  }else if before==Panel::Wait{
      s.ui.label(if s.host.as_ref().is_some_and(net::Host::is_online){"Opening internet room…"}else{"Connecting…"},640.,340.,47.,GOLD);
      s.ui.label("Esc to cancel",640.,401.,25.,CREAM)
@@ -386,7 +395,7 @@ fn render(mut state:NonSendMut<Client>){
  if s.in_build {
      s.sandbox.hud(u);
  }else if let Some(step)=me.course {
-     u.trail_hud(&me,step,s.autorun);
+     u.trail_hud(&me,step,s.autorun,s.settings.auto_sprint);
  }else{
  u.frame(28.,28.,328.,86.,NIGHT,GOLD);
  u.text("Embervale Plaza",48.,55.,30.,GOLD,false);
@@ -408,6 +417,11 @@ fn render(mut state:NonSendMut<Client>){
  let key=s.settings.hotbars.display(&mut hud,s.controls.slot);
  u.duel_hud(&hud,s.visible.get(me.enemy),key);
  if s.autorun&&me.result==0{u.label("N   AUTO-RUN",640.,575.,17.,GOLD)}
+ }
+ if s.settings.auto_sprint && me.result==0 && s.panel==Panel::None {
+     let (x,y)=if lobby{(534.,81.)}else{(26.,26.)};
+     u.shade(x,y,212.,30.,NIGHT,0.86,0.51,false);
+     u.label(if me.running{"Z    AUTO-SPRINT   /   SPRINTING"}else{"Z    AUTO-SPRINT ON"},x+106.,y+15.,15.,GOLD);
  }
  if s.view!=2{u.reticle(&me,s.visible.get(me.enemy));}
  if s.panel==Panel::Share&&me.invite==0&&me.result==0{s.share_panel(now);return}
@@ -461,7 +475,8 @@ fn render(mut state:NonSendMut<Client>){
  }else{
      u.label(if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
  }
- if u.button(if s.autorun{"Auto-run: on   [N]"}else{"Auto-run: off   [N]"},446.,380.,388.,44.,s.autorun){s.autorun=!s.autorun}
+ s.settings.sprint_button(u,360.,382.,s.smoke);
+ if u.button(if s.autorun{"Auto-run ON   [N]"}else{"Auto-run OFF   [N]"},652.,382.,268.,40.,s.autorun){s.autorun=!s.autorun}
  else if lobby&&s.hosting_room()&&u.button("Invite friends",446.,432.,388.,48.,true){s.panel=Panel::Share;s.until=0.}
  else if !(lobby&&s.hosting_room())&&u.button("Resume",446.,432.,388.,48.,true){s.panel=Panel::None}
  else if u.button("Toggle fullscreen",446.,484.,388.,46.,false){s.fullscreen()}

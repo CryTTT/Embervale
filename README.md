@@ -13,6 +13,7 @@ Open **Embervale.exe** and check the build number next to Quit. Choose a duel mo
 | Action | Input |
 | --- | --- |
 | Move and aim | WASD and mouse |
+| Toggle auto-sprint | **Z**, the **Auto-sprint** button on the title screen, **Controls** or **Esc**. Hold W to sprint, release to stop. The setting is saved. |
 | Toggle auto-run | Press N in play or on pause. S backs up and W + S stops. Releasing both resumes the run. Respawning, switching activities or starting a round clears it. |
 | Sprint | Hold left Ctrl with W or tap W twice. Imported profiles with J bound to sprint also accept J. |
 | Sneak and jump | Left Shift and Space |
@@ -26,7 +27,9 @@ Open **Embervale.exe** and check the build number next to Quit. Choose a duel mo
 
 ### Tune the camera
 
-Open **Controls** or press **Esc**. Drag sensitivity from 0% to 200%, or use minus and plus in play for fine adjustments. Reset returns the slider to 100%. Change the vertical field of view with the two buttons next to its value. **Fixed FOV** prevents changes while sprinting or drawing the bow. The hand and item have independent framing. Toggle auto-run with **N**, or use the auto-run button in the pause menu.
+Open **Controls** or press **Esc**. Drag sensitivity from 0% to 200%, or use minus and plus in play for fine adjustments. Reset returns the slider to 100%. Change the vertical field of view with the two buttons next to its value. **Fixed FOV** prevents changes while sprinting or drawing the bow. The hand and item have independent framing.
+
+**Auto-sprint (Z)** works like holding Ctrl while moving forward, including diagonal movement. Sneaking, guarding, drawing a bow and the brief recovery after a hit still apply. It works in the lobby, on Sky Trail, in Creative Build and in duels. **Auto-run (N)** also holds forward for you. Switch it off if you want to stop when you release W.
 
 **Import 1.8 settings** reads local camera preferences on request. It converts sensitivity, field of view, inversion, view bobbing, dynamic FOV and the J sprint binding. **Use custom** switches back to your earlier controls. The two profiles are stored separately in `%LOCALAPPDATA%\Embervale\controls.json`. The game does not send these settings to other players. Run `Embervale.exe --match-1.8` to refresh the imported profile from legacy local settings.
 

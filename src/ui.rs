@@ -20,7 +20,7 @@ pub fn image(bytes: &[u8]) -> Texture2D {
     Texture2D::from_file_with_format(bytes, None)
 }
 impl Ui {
-    pub fn trail_hud(&self,me:&Hero,step:usize,autorun:bool) {
+    pub fn trail_hud(&self,me:&Hero,step:usize,autorun:bool,auto_sprint:bool) {
         use crate::course::{FINISH,INTERVAL};
         let section=match step {0..=39=>"The ramparts",40..=79=>"The spires",_=>"The crown"};
         self.shade(24.,24.,294.,88.,NIGHT,0.91,0.58,false);
@@ -40,7 +40,7 @@ impl Ui {
         }
         if step==0 && me.vel.xz().length()<0.01 {
             self.translucent(24.,656.,355.,38.,NIGHT,0.74);
-            self.label("Ctrl + W   Sprint      Space   Jump",201.,675.,19.,CREAM);
+            self.label(if auto_sprint {"W   Sprint      Space   Jump"} else {"Ctrl + W   Sprint      Space   Jump"},201.,675.,19.,CREAM);
         }
     }
     pub fn new() -> Self {

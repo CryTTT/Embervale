@@ -323,7 +323,9 @@ impl World{
  }
  let p=&mut self.p[i];c.x=c.x.clamp(-1.,1.);c.z=c.z.clamp(-1.,1.);c.pitch=c.pitch.clamp(-PITCH_LIMIT,PITCH_LIMIT);c.slot=c.slot.min(8);c.yaw%=6.2831855;
  // A transport may deliver a release and re-press together between ticks.
- if c.z<=0. || c.shift || (c.hold && matches!(p.gear[c.slot],1|2)) {
+ // A held sprint request can end while W stays down. A double tap, in
+ // contrast, is latched by walk() until forward movement is interrupted.
+ if (p.input.sprint && !c.sprint && !c.tapped) || c.z<=0. || c.shift || (c.hold && matches!(p.gear[c.slot],1|2)) {
      p.running=false;
      p.spent=false;
      p.sprint_delay=0.;
