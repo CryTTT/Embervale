@@ -1,4 +1,5 @@
 //! The same solid bounds drive rendering, aiming and movement in Creative Build.
+mod save;
 use crate::{
     game::{look, Hero, Input},
     platforms::Deck,
@@ -22,7 +23,8 @@ fn meadow() -> Deck {
     Deck::new(Vec3::Y * MEADOW, vec3(side, 1., side))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Block {
     // Integer coordinates are the minimum corner of a one-metre cube.
     cell: IVec3,
@@ -65,6 +67,9 @@ enum Action {
 
 pub struct Sandbox {
     blocks: Vec<Block>,
+    storage: save::Storage,
+    history: save::History,
+    pub confirm_clear: bool,
     stock: [u8; 3],
     pub selected: u8,
     notice: String,
@@ -77,6 +82,9 @@ impl Default for Sandbox {
     fn default() -> Self {
         Self {
             blocks: Vec::new(),
+            storage: save::Storage::default(),
+            history: save::History::default(),
+            confirm_clear: false,
             stock: STOCK,
             selected: 1,
             notice: String::new(),
@@ -95,6 +103,8 @@ impl Sandbox {
             .collect()
     }
     pub fn spawn(&mut self, hero: &mut Hero) {
+        self.confirm_clear = false;
+        self.stroke = 0.;
         hero.build_mode = true;
         hero.build_decks = self.decks();
         let mut p = islands()[0].top() + vec3(-0.75, 0., 0.5);
@@ -200,6 +210,7 @@ impl Sandbox {
         self.notice_until = 2.5;
     }
     pub fn tick(&mut self, dt: f32) {
+        self.confirm_clear = false;
         self.notice_until = (self.notice_until - dt).max(0.);
         self.next_repeat = (self.next_repeat - dt).max(0.);
         self.stroke = (self.stroke - dt).max(0.);
@@ -250,6 +261,7 @@ impl Sandbox {
                         return None;
                     }
                 };
+                self.remember();
                 self.stock[b.kind as usize] -= 1;
                 self.blocks.push(b);
                 b.kind
@@ -259,12 +271,13 @@ impl Sandbox {
                     self.notice("Only placed blocks can be removed");
                     return None;
                 };
+                self.remember();
                 let b = self.blocks.remove(i);
                 self.stock[b.kind as usize] += 1;
                 b.kind
             }
         };
-        hero.build_decks = self.decks();
+        self.sync_build(hero);
         self.notice_until = 0.;
         self.stroke = REPEAT;
         Some(kind)
@@ -570,7 +583,11 @@ impl Sandbox {
             if autorun { GOLD } else { CREAM },
             false,
         );
-        u.shade(945., 24., 310., 90., NIGHT, 0.36, 0.89, false);
+        if self.save_warning() {
+            u.shade(24., 130., 325., 30., NIGHT, 0.90, 0.55, false);
+            u.text(self.save_status(), 42., 145., 15., 0xffad94, false);
+        }
+        u.shade(945., 24., 310., 115., NIGHT, 0.36, 0.89, false);
         u.label(
             "Right click   Place     Left click   Break",
             1100.,
@@ -592,6 +609,7 @@ impl Sandbox {
             16.,
             CREAM,
         );
+        u.label("U   Undo       Y   Redo", 1100., 119., 16., GOLD);
         for (i, name) in MATERIALS.iter().enumerate() {
             let x = 431. + i as f32 * 142.;
             let active = self.selected as usize == i;

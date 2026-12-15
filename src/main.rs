@@ -26,7 +26,7 @@ impl Client{
  fn enter_build(&mut self){
      self.solo(false);
      self.in_build=true;
-     self.sandbox=build::Sandbox::default();
+     if self.smoke{self.sandbox=build::Sandbox::default()}else{self.sandbox.open_local()}
      if self.view==2 { self.view=0; }
      self.return_to_island();
  }
@@ -150,6 +150,9 @@ fn input(mut state:NonSendMut<Client>){
  }
  if s.panel==Panel::None&&me.invite==0&&me.result==0{
  if s.in_build&&is_key_pressed(K::C){s.return_to_island();return}
+ else if s.in_build&&(is_key_pressed(K::U)||is_key_pressed(K::Y)){
+     if let Some(i)=s.actual.at(s.id){s.sandbox.edit_history(&mut s.actual.p[i],is_key_pressed(K::Y))}
+ }
  else if !s.in_build&&(is_key_pressed(K::T)||is_key_pressed(K::Enter)){s.buf.clear();clear_input_queue();s.panel=Panel::Chat;s.just_chat=true}
  else if is_key_pressed(K::E){s.picked=None;s.panel=Panel::Inventory}
  else if me.enemy==0&&s.hosting_room()&&is_key_pressed(K::I){s.panel=Panel::Share;s.until=0.}
@@ -483,14 +486,39 @@ fn render(mut state:NonSendMut<Client>){
          }
      }
  }else{
-     u.label(if s.in_build{"Right click   Place      Left click   Break      Shift   Sneak"}else if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
+     u.label(if s.in_build{s.sandbox.save_status()}else if s.actual.launch==Launch::Low{"Knockback   /   Low lift"}else{"Knockback   /   Classic 1.8"},640.,348.,18.,CREAM);
  }
  s.settings.sprint_button(u,360.,382.,268.,s.smoke);
  if u.button(if s.autorun{"Auto-run ON   [N]"}else{"Auto-run OFF   [N]"},652.,382.,268.,40.,s.autorun){s.autorun=!s.autorun}
  else if lobby&&s.hosting_room()&&u.button("Invite friends",446.,432.,388.,48.,true){s.panel=Panel::Share;s.until=0.}
  else if !(lobby&&s.hosting_room())&&u.button("Resume",446.,432.,388.,48.,true){s.panel=Panel::None}
+ else if s.in_build {
+     if s.sandbox.confirm_clear {
+         u.label("Clear all placed blocks and return to the island?",640.,511.,20.,CREAM);
+         u.label("You can undo this until you close the game.",640.,547.,16.,GOLD);
+         if u.button("Cancel",360.,588.,268.,46.,true){s.sandbox.confirm_clear=false}
+         else if u.button("Clear all blocks",652.,588.,268.,46.,false){
+             if let Some(i)=s.actual.at(s.id){s.sandbox.clear(&mut s.actual.p[i]);}
+             s.return_to_island();
+         }
+     }else{
+         let undo=u.button("Undo   [U]",360.,484.,174.,46.,false)||is_key_pressed(K::U);
+         let redo=u.button("Redo   [Y]",553.,484.,174.,46.,false)||is_key_pressed(K::Y);
+         let clear=u.button("Clear build...",746.,484.,174.,46.,false);
+         let reset=u.button("Return to island   [C]",360.,536.,268.,46.,false)||is_key_pressed(K::C);
+         let full=u.button("Fullscreen   [F11]",652.,536.,268.,46.,false);
+         let home=u.button("Main menu",446.,588.,388.,46.,false);
+         if undo||redo{
+             if let Some(i)=s.actual.at(s.id){s.sandbox.edit_history(&mut s.actual.p[i],redo)}
+             s.panel=Panel::None;
+         }else if clear{s.sandbox.confirm_clear=true}
+         else if reset{s.return_to_island()}
+         else if full{s.fullscreen()}
+         else if home{s.home()}
+     }
+ }
  else if u.button("Toggle fullscreen",446.,484.,388.,46.,false){s.fullscreen()}
- else if u.button(if s.in_build{"Return to island   [C]"}else if lobby{"Players"}else{"Forfeit duel"},446.,536.,388.,46.,false){if s.in_build{s.return_to_island()}else if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
+ else if u.button(if lobby{"Players"}else{"Forfeit duel"},446.,536.,388.,46.,false){if lobby{s.panel=Panel::Players}else{s.cmd(Cmd::Leave)}}
  else if u.button(if s.hosting_room(){"Close room and leave"}else if s.host.is_some(){"Close server and leave"}else{"Main menu"},446.,588.,388.,46.,false){s.home()}
  }else if s.panel==Panel::Inventory{
  if s.in_build{s.sandbox.inventory(u)}else{s.equipment_panel(&me)}
@@ -660,7 +688,8 @@ fn main(){
      s.sandbox.bridge_preview(&mut h);
      s.controls=h.input;s.actual.p[0]=h;s.view=1;
  }
- if frame==252{get_screen_data().export_png("test-bridge.png");break
+ if frame==252{get_screen_data().export_png("test-bridge.png");s.panel=Panel::Pause;}
+ if frame==254{get_screen_data().export_png("test-build-menu.png");break
  }
  s.smoke_frame=frame+1;
  frame+=1

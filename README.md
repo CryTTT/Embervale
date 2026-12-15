@@ -81,10 +81,14 @@ Select **Creative Build** on the title screen. You start on the western island w
 | Break and recover a cube | **Left-click** a block you placed. The foundations and meadow are permanent. |
 | Build or break repeatedly | Hold the corresponding button. Each edit uses the face under your crosshair. |
 | Choose material | **1–3**, mouse wheel, or **E** for the material inventory |
+| Undo / redo | **U** / **Y** or the pause menu. Up to 64 edits are remembered while the game is open. |
+| Start over | **Esc → Clear build… → Clear all blocks**. Undo also restores a cleared build. |
 | Return to the starting island | **C** or **Esc → Return to island** |
 | Switch camera | **V** or **F5** alternates between first person and rear chase while building. |
 
 To build a level bridge, turn around to face the island you're standing on and hold **Shift + S** until you stop at the edge. Look almost straight down at the exposed side. When **Level bridge** appears, keep backing up and hold **right-click**. Aiming at the top face builds upward instead. A green outline shows the next one-metre cube. Red means the position is blocked, beyond the boundary or out of stock. You can reach up to five metres. Building is local to this computer.
+
+Creative autosaves after you place, remove, undo, redo or clear blocks. Open **Creative Build** again to continue. One local build is stored at `%LOCALAPPDATA%\Embervale\creative.json`. Close the game before copying that file to back it up or transferring it to another PC. Save warnings appear below the material count and in the pause menu. If the file is unreadable or has been changed by a second copy of the game, the game keeps your edits in memory and preserves the file on disk. Creative builds are single-player. Internet duels and chat use separate rooms.
 
 ## Build the game from source
 

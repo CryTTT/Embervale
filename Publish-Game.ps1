@@ -50,7 +50,7 @@ try {
     if ($Internet) { Get-Content -LiteralPath (Join-Path $checkDir "internet-test.txt") }
     $screens = [ordered]@{
         "menu"="Menu"; "first"="First-person"; "third"="Sprinting"; "block"="Blocking"; "build"="Creative-Build"; "bridge"="Creative-Bridge";
-        "combo"="Combo"; "controls"="Controls"; "crosscut"="Crosscut"; "rod"="Fishing-Rod";
+        "build-menu"="Creative-Menu"; "combo"="Combo"; "controls"="Controls"; "crosscut"="Crosscut"; "rod"="Fishing-Rod";
         "jump"="Jump"; "pause"="Pause"; "course"="Sky-Trail"; "sky"="Sky"; "hero1"="Sun-Knight";
         "hero2"="Wildwood-Ranger"; "hero3"="Star-Mage"; "lobby"="Lobby"; "recoil"="Impact"; "results"="Results";
         "join"="Join-online"; "invite"="Host-online";
