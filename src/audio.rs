@@ -2,6 +2,7 @@
 mod mixer;
 use crate::game::{forward, Hero, Kind, World};
 pub use mixer::{open, play, probe, Cue};
+use std::f32::consts::TAU;
 const EFFECTS: usize = 18;
 const RATE: u32 = 44100;
 const VARIANTS: usize = 4;
