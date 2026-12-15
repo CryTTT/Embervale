@@ -175,6 +175,9 @@ impl Ui {
         if action("Sky Trail", x + 207., 580., 155., 43., false) {
             event = 11
         }
+        if action("Creative Build",x,628.,w,36.,false){
+            event=18
+        }
         if action("Host online", 748., 34., 166., 43., true) {
             event = 3
         }
@@ -189,9 +192,9 @@ impl Ui {
         }
         let px = 805.;
         #[cfg(skinned)]
-        let classes = ["Paladin", "Archer", "Vanguard", "Ninja"];
+        let classes = ["Paladin", "Archer", "Vanguard"];
         #[cfg(not(skinned))]
-        let classes = ["Sun Knight", "Wildwood Ranger", "Star Mage", "Fox Scout"];
+        let classes = ["Sun Knight", "Wildwood Ranger", "Star Mage"];
         self.label(classes[skin], px, 616., 36., CREAM);
         self.shade(px - 167., 616., 85., 1., GOLD, 0., 0.84, false);
         self.shade(px + 82., 616., 85., 1., GOLD, 0.84, 0., false);
@@ -212,16 +215,16 @@ impl Ui {
         if action(profile, 993., 646., 245., 41., false) {
             event = 16
         }
-        if action("Controls", x, 646., 144., 41., false) {
+        if action("Controls", x, 672., 144., 39., false) {
             event = 9
         }
-        if action("Quit", x + 154., 646., 93., 41., false) {
+        if action("Quit", x + 154., 672., 93., 39., false) {
             event = 10
         }
         self.text(
             concat!("BUILD   ", env!("CARGO_PKG_VERSION")),
             x + 270.,
-            667.,
+            697.,
             15.,
             0xc6b797,
             false,

@@ -24,7 +24,7 @@ def notices(revision):
     content = [
         "Embervale for Windows",
         "Character models and animations from Adobe Mixamo, embedded for gameplay.",
-        "Stone, wood and sky imagery from Poly Haven (CC0). See README.md for links.",
+        "Stone, wood, sky and valley terrain imagery from Poly Haven (CC0). See README.md for links.",
         "Nunito by The Nunito Project Authors, licensed under SIL OFL 1.1.",
         "Dependency notices include optional and build-time packages from Cargo.lock.",
     ]

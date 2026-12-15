@@ -53,7 +53,17 @@ pub fn facing(i: usize) -> (f32, f32) {
 
 impl Hero {
     pub fn floor_height(&self) -> f32 {
-        self.course.map_or(0., |i| deck(i).max.y)
+        if let Some(i) = self.course {
+            deck(i).max.y
+        } else if self.build_mode {
+            self.build_decks
+                .iter()
+                .filter(|d| d.supports(self.pos))
+                .map(|d| d.max.y)
+                .fold(0., f32::max)
+        } else {
+            0.
+        }
     }
     pub fn course_spawn(&mut self, step: Option<usize>) {
         self.course = step;

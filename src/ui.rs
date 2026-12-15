@@ -91,7 +91,7 @@ impl Ui {
             colour,
         );
     }
-    fn shade(&self, x: f32, y: f32, w: f32, h: f32, tone: u32, a: f32, b: f32, vertical: bool) {
+    pub(crate) fn shade(&self, x: f32, y: f32, w: f32, h: f32, tone: u32, a: f32, b: f32, vertical: bool) {
         let mut mesh = Mesh {
             vertices: Vec::with_capacity(4),
             indices: vec![0, 1, 2, 0, 2, 3],

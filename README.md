@@ -68,6 +68,10 @@ Choose **LAN** from the main menu to host an unlisted local server or enter its 
 
 Choose **Sky Trail** or press **G** in the lobby. Follow the arrows through 120 jumps with a checkpoint every ten. **C** returns you to the latest checkpoint or restarts after the finish. Falling keeps your queue. Joining a match or pressing **G** to return to the plaza ends your run.
 
+### Creative Build
+
+Choose **Creative Build** on the main menu to explore a three-island valley and build bridges between the islands. Walk and jump on the actual block collision surfaces. The starter kit has a finite supply of stone, oak and rope pieces; each piece must attach to an island or existing bridge. A green outline marks a valid placement; red marks an occupied or out-of-range cell. Left click places the selected piece, right click removes a placed piece and returns it to your stock. Press **1–3** or **E** to select materials. Press **Esc** for the game menu. This is currently a local sandbox; it does not persist creations or share them over the internet.
+
 ## Build the game from source
 
 ### Play from the GitHub release
@@ -102,9 +106,9 @@ The invite is a private room code. It contains an endpoint key, a relay choice a
 
 ## Environment and character credits
 
-The original courtyard is modeled in Rust. Environment textures use [Stone Floor](https://polyhaven.com/a/stone_floor), [Mossy Stone Wall](https://polyhaven.com/a/mossy_stone_wall), [Medieval Wood](https://polyhaven.com/a/medieval_wood), [Alps Field](https://polyhaven.com/a/alps_field) and [Kloppenheim 06 Pure Sky](https://polyhaven.com/a/kloppenheim_06_puresky), available under the [Poly Haven CC0 license](https://polyhaven.com/license).
+The original courtyard and valley terrain are modeled in Rust. Environment textures use [Stone Floor](https://polyhaven.com/a/stone_floor), [Mossy Stone Wall](https://polyhaven.com/a/mossy_stone_wall), [Medieval Wood](https://polyhaven.com/a/medieval_wood), [Alps Field](https://polyhaven.com/a/alps_field), [Kloppenheim 06 Pure Sky](https://polyhaven.com/a/kloppenheim_06_puresky), [Aerial Grass Rock](https://polyhaven.com/a/aerial_grass_rock) and [Rock Face 03](https://polyhaven.com/a/rock_face_03), available under the [Poly Haven CC0 license](https://polyhaven.com/license). The diffuse textures and their source links are documented in `assets/valley/README.txt`.
 
-The game uses Mixamo characters and animation clips. Adobe's [Mixamo FAQ](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html) describes permitted use in personal, commercial and nonprofit projects. Keep the asset downloads for your own build. Font attributions and Rust dependency licenses are included in the Windows ZIP under Licenses. The repository's root assets include the font license files.
+The game presents three selectable Mixamo characters with shared animation clips. Adobe's [Mixamo FAQ](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html) describes permitted use in personal, commercial and nonprofit projects. Keep the asset downloads for your own build. Font attributions and Rust dependency licenses are included in the Windows ZIP under Licenses. The repository's root assets include the font license files.
 
 ## Build the full character pack
 

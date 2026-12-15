@@ -2,6 +2,7 @@ mod choreography;
 mod action;
 mod trail;
 mod sky;
+mod valley;
 mod keep;
 mod gear;
 mod shadow;
@@ -215,6 +216,7 @@ pub struct Graphics{
  active_batches:usize,
  static_world:Vec<StaticBatch>,
  sky:sky::Sky,
+ valley:valley::Valley,
  toon:toon::Toon,
  shadows:shadow::Moving,
  floor:Mesh,
@@ -240,6 +242,7 @@ impl Graphics{
  macro_rules! part{($n:literal)=>{parse(include_str!(concat!("../models/",$n,".obj")))}}
  let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny"),part!("foliage"),part!("baluster"),part!("arch"),part!("ivy")];
  let sky=sky::Sky::new();
+ let valley=valley::Valley::new();
  let toon=toon::Toon::new();
  surface(&ground,true);
  let mut floor=blank();floor.texture=Some(ground);
@@ -263,7 +266,7 @@ impl Graphics{
  let mut s=Self{
  #[cfg(skinned)]
  actors:motion::Actors::new(),
- parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,toon,shadows:shadow::Moving::new(),floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
+ parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,valley,toon,shadows:shadow::Moving::new(),floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
  s.terrain();s.flush_static();
  let sun=shadow::bake(&s.static_world);
  #[cfg(skinned)]
@@ -388,7 +391,7 @@ impl Graphics{
  fn ball(&mut self,o:Vec3,sz:Vec3,c:u32){self.add(BALL,o,sz,I,c)}
  fn ball_lod(&mut self,o:Vec3,sz:Vec3,c:u32){self.add(ORB_LOD,o,sz,I,c)}
  fn ball_tiny(&mut self,o:Vec3,sz:Vec3,c:u32){self.add(ORB_TINY,o,sz,I,c)}
- fn rod(&mut self,a:Vec3,b:Vec3,r:f32,c:u32){
+ pub(crate) fn rod(&mut self,a:Vec3,b:Vec3,r:f32,c:u32){
  let d=b-a;if d.length()<0.0001{return}
  self.add(CAP,(a+b)*0.5,vec3(r,d.length(),r),Quat::from_rotation_arc(Y,d.normalize()),c)
  }
@@ -474,10 +477,10 @@ impl Graphics{
      hero.pitch=-0.02;
      hero.gear[0]=if mode==1{2}else{1};
      let scene=World{p:vec![hero.clone()],..Default::default()};
-     self.render(&scene,&hero,3,time,68.,false);
+     self.render(&scene,&hero,3,time,68.,false,None);
  }
 
- pub fn render(&mut self,w:&World,me:&Hero,view:u8,time:f32,fov:f32,bob:bool)->Camera3D{
+ pub fn render(&mut self,w:&World,me:&Hero,view:u8,time:f32,fov:f32,bob:bool,building:Option<&crate::build::Sandbox>)->Camera3D{
  let f=look(me.yaw,me.pitch);let right=forward(me.yaw+PI*0.5);
  #[cfg(not(skinned))] let up=right.cross(f);
  let sway=if bob{me.gait.sin()*(me.vel.xz().length()/5.).min(1.)}else{0.};
@@ -526,15 +529,16 @@ impl Graphics{
  self.toon.silhouettes(self.shadows.texture(),deck);
  self.sky.draw(&cam,time);
  set_camera(&cam);
+ self.valley.draw(&cam,building.is_some());
  self.toon.begin(cam.position,time,true);
- draw_mesh(&self.floor);
+ if building.is_none(){draw_mesh(&self.floor);}
  let cam_dir=(cam.target-cam.position).normalize_or_zero();
  let aspect=screen_width()/screen_height().max(1.);
  let half_diag=((cam.fovy*0.5).tan()*(1.+aspect*aspect).sqrt()).atan()+0.12;
  let cos_lim=half_diag.cos();
  let sin_lim=half_diag.sin().max(0.1);
  let mut static_drawn=0usize;
- for b in &self.static_world{
+ for b in self.static_world.iter().filter(|_|building.is_none()){
   let to=b.center-cam.position;
   let fwd=to.dot(cam_dir);
   if fwd+b.radius<cam.z_near{continue}
@@ -545,8 +549,9 @@ impl Graphics{
   static_drawn+=1;
  }
  self.begin_batches();
- self.braziers(time);
+ if building.is_none(){self.braziers(time);}
  if let Some(i)=me.course{self.trail(i,time)}
+ if let Some(scene)=building{scene.render(self,me,time)}
  for p in w.p.iter().filter(visible){
   let height=p.pos.y-p.floor_height();
   if height > -0.01 && height < 1.5 {
@@ -582,7 +587,7 @@ impl Graphics{
  // opponents no longer cut through the blade when the camera moves.
  let first=self.active_batches-1;
  let start=self.batches[first].vertices.len();
- let item=if me.course.is_some(){0}else if me.enemy==0 {1}else{me.weapon()};
+ let item=if me.course.is_some()||building.is_some(){0}else if me.enemy==0 {1}else{me.weapon()};
  #[cfg(not(skinned))]
  let (anchor,r)={
  let skin=me.skin.min(3);
@@ -610,6 +615,7 @@ impl Graphics{
  };
  #[cfg(skinned)]
  let (anchor,r)=self.draw_hands(me,item,eye,time,sway);
+ if let Some(scene)=building{scene.held(self,anchor,r);}
  for (index,batch) in self.batches[first..self.active_batches].iter_mut().enumerate(){
      let skip=if index==0{start}else{0};
      for v in &mut batch.vertices[skip..] {

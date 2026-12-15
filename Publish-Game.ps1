@@ -49,10 +49,10 @@ try {
     Get-Content -LiteralPath (Join-Path $checkDir "network-test.txt")
     if ($Internet) { Get-Content -LiteralPath (Join-Path $checkDir "internet-test.txt") }
     $screens = [ordered]@{
-        "menu"="Menu"; "first"="First-person"; "third"="Sprinting"; "block"="Blocking";
+        "menu"="Menu"; "first"="First-person"; "third"="Sprinting"; "block"="Blocking"; "build"="Creative-Build";
         "combo"="Combo"; "controls"="Controls"; "crosscut"="Crosscut"; "rod"="Fishing-Rod";
-        "jump"="Jump"; "pause"="Pause"; "course"="Sky-Trail"; "sky"="Sky"; "hero1"="Archer";
-        "hero2"="Vanguard"; "hero3"="Ninja"; "lobby"="Lobby"; "recoil"="Impact"; "results"="Results";
+        "jump"="Jump"; "pause"="Pause"; "course"="Sky-Trail"; "sky"="Sky"; "hero1"="Sun-Knight";
+        "hero2"="Wildwood-Ranger"; "hero3"="Star-Mage"; "lobby"="Lobby"; "recoil"="Impact"; "results"="Results";
         "join"="Join-online"; "invite"="Host-online";
         "recover"="Recovery"; "training"="Practice"; "distance"="Contact"; "windup"="Windup"
     }

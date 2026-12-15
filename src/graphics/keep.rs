@@ -2,7 +2,7 @@ use super::*;
 
 // Each gate is built in local coordinates with the courtyard facing +Z.
 impl Graphics {
-    pub(super) fn masonry(&mut self, center: Vec3, size: Vec3, r: Quat, material: f32, shade: f32) {
+    pub(crate) fn masonry(&mut self, center: Vec3, size: Vec3, r: Quat, material: f32, shade: f32) {
         let idx = self.ensure_batch(24, 36);
         let mesh = &mut self.batches[idx];
         let half = size * 0.5;

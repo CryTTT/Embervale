@@ -61,6 +61,8 @@ pub struct Hero{
  #[serde(skip)] pub(crate) jump_pending:bool,
  #[serde(skip)] pub(crate) buffer_jump:f32,
  #[serde(skip)] pub(crate) trail_best:usize,
+ #[serde(skip)] pub(crate) build_mode:bool,
+ #[serde(skip)] pub(crate) build_decks:Vec<crate::platforms::Deck>,
  #[serde(default)] pub airborne_motion:bool,
  #[serde(default)] pub takeoff:f32,
  #[serde(default)] pub fall_step:f32,
@@ -86,7 +88,7 @@ pub struct Hero{
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%4,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),windup:0.,brain:None,jump_pending:false,buffer_jump:0.,trail_best:0,airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
+ Self{id,name,skin:skin%3,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),windup:0.,brain:None,jump_pending:false,buffer_jump:0.,trail_best:0,build_mode:false,build_decks:Vec::new(),airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  // The crouch animation lowers the hips more than the eyes. It doesn't
@@ -95,7 +97,9 @@ impl Hero{
  pub fn weapon(&self)->u8{self.gear[self.slot]}
  pub fn walk(&mut self,dt:f32){
  let c=self.input;self.yaw=c.yaw;self.pitch=c.pitch;
- let grounded=self.course.map_or(self.pos.y<=0.001,|i|self.on_course_ground(i));
+ let grounded=if self.course.is_some(){self.on_course_ground(self.course.unwrap())}
+ else if self.build_mode {self.pos.y<=0.001 || self.build_decks.iter().any(|d|d.supports(self.pos))}
+ else {self.pos.y<=0.001};
  // Holding the physical sprint key requests sprint again on the next
  // 20 Hz tick. Double-forward is a single edge, consumed even on a miss.
  self.sprint_delay=(self.sprint_delay-dt).max(0.);
@@ -191,7 +195,14 @@ impl Hero{
      self.pos+=self.kb*dt;
      self.kb*=(-dt*(if grounded && self.vel.y<=0.{12.1}else{2.55})).exp();
  }
- if let Some(i)=self.course{self.land_on_course(before,i)}else{
+ if let Some(i)=self.course{self.land_on_course(before,i)}else if self.build_mode{
+     let step=crate::platforms::sweep(before,self.pos,&self.build_decks,self.input.shift);
+     self.pos=step.pos;
+     for axis in 0..3{if step.contact[axis]{self.vel[axis]=0.;self.kb[axis]=0.;}}
+     if step.contact[1]||step.floor.is_some(){self.vel.y=0.;self.fall_step=0.;self.takeoff=0.;}
+     if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.;self.impact_time=0.;self.fall_step=0.;self.impact_ground=false;}
+     self.pos.x=self.pos.x.clamp(-ARENA_LIMIT,ARENA_LIMIT);self.pos.z=self.pos.z.clamp(-ARENA_LIMIT,ARENA_LIMIT);
+ }else{
  if self.pos.y<0.{self.pos.y=0.;self.vel.y=0.;self.impact_time=0.;self.fall_step=0.;self.impact_ground=false;}
  self.pos.x=self.pos.x.clamp(-ARENA_LIMIT,ARENA_LIMIT);self.pos.z=self.pos.z.clamp(-ARENA_LIMIT,ARENA_LIMIT);
  if self.pos.x==before.x {self.vel.x=0.;self.kb.x=0.} if self.pos.z==before.z {self.vel.z=0.;self.kb.z=0.}
@@ -366,7 +377,7 @@ impl World{
  Cmd::Decline=>self.p[i].invite=0,
  Cmd::Bot(m)=>self.act(id,Cmd::Practice(m,Difficulty::Rookie)),
  Cmd::Practice(m,level) if m<3&&self.p.len()<MAX_HEROES=>{
- let mut rival=Hero::new(1000000+id,"Ember Bot".into(),(self.p[i].skin+1)%4);rival.bot=true;
+ let mut rival=Hero::new(1000000+id,"Ember Bot".into(),(self.p[i].skin+1)%3);rival.bot=true;
  rival.level=level;let y=rival.id;self.p.push(rival);self.pair(id,y,m)
  }
  _=>{}
@@ -540,6 +551,10 @@ impl World{
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playable_character_roster_is_limited_to_three_choices(){
+        for request in 0..12 { assert!(Hero::new(request, String::new(), request as usize).skin < 3); }
+    }
 
     fn lobby() -> World {
         let mut w = World::default();
