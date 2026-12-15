@@ -40,7 +40,7 @@ try {
             continue
         }
         $errors = Get-Content -LiteralPath $diagnostics -Raw
-        if ($job.ExitCode -ne 0 -or $errors -match '(?i)(shader|material|sky|shadow).*(unavailable|error|failed)') {
+        if ($job.ExitCode -ne 0 -or $errors -match '(?i)(shader|material|sky|shadow).*(unavailable|error|failed)|geometry\(\) exceeded max drawcall size, clamping') {
             throw "Failed $flag with exit code $($job.ExitCode). $errors"
         }
         $verified += $flag
@@ -88,6 +88,7 @@ try {
     $ver = (Get-Content -LiteralPath (Join-Path $PSScriptRoot "Cargo.toml") | Select-String '^version\s*=' | Select-Object -First 1).Line.Split('"')[1]
     $revision = git rev-parse --short HEAD
     if (git status --porcelain --untracked-files=no) { $revision += " + local changes" }
+    if (@(git ls-files --others --exclude-standard).Count -gt 0) { $revision += " + untracked files present" }
     @("Embervale $ver", "Source $revision", "SHA256 $digest", "Verified $($verified -join ', ')") | Set-Content -LiteralPath (Join-Path $destinationRoot "Build.txt")
     Write-Output "Installed Embervale $ver at $final"
     Write-Output "SHA256 $digest"

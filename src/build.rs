@@ -152,7 +152,10 @@ impl Sandbox {
     }
     fn notice(&mut self, s: &str) {
         self.notice = s.into();
-        self.notice_until = 1.;
+        self.notice_until = 2.5;
+    }
+    pub fn tick(&mut self, dt: f32) {
+        self.notice_until = (self.notice_until - dt as f64).max(0.);
     }
     pub fn place(&mut self, h: &mut Hero) {
         let Some(b) = self.target(h) else {
@@ -480,6 +483,15 @@ mod tests {
         assert_eq!(b.stock, [22, 30, 12]);
         assert!(b.assert_connected());
         assert_eq!(b.counts(), [22, 30, 12]);
+    }
+    #[test]
+    fn build_action_notices_expire_without_needing_a_graphics_context() {
+        let mut b = Sandbox::default();
+        b.notice("Block placed");
+        b.tick(1.);
+        assert!((b.notice_until - 1.5).abs() < 1e-6);
+        b.tick(2.);
+        assert_eq!(b.notice_until, 0.);
     }
     #[test]
     fn placements_are_adjacent_bounded_and_reversible() {

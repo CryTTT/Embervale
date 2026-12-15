@@ -2,9 +2,11 @@
 use super::action::ramp;
 use super::*;
 use macroquad::miniquad::{MipmapFilterMode, TextureWrap};
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 const A: usize = 224;
 const R: usize = 91;
+const MAX_MESH_INDICES: usize = 4500;
 fn high(r: f32, a: f32) -> f32 {
     let ridge =
         (0.56 + 0.44 * (3. * a + 0.4).sin()) * (0.5 + 0.5 * (0.052 * r + 2.2 * a.cos()).sin());
@@ -34,6 +36,41 @@ fn vertex(p: Vec3, uv: Vec2, tint: Color, n: Vec3) -> Vertex {
         color: tint.into(),
         normal: vec4(n.x, n.y, n.z, 0.),
     }
+}
+// Macroquad clamps individual draw calls to its configured index and vertex
+// limits. Keep every submitted mesh below both limits and remap shared grid
+// vertices inside each slice so the terrain remains continuous.
+fn split_mesh(source: Mesh) -> Vec<Mesh> {
+    let mut parts = Vec::new();
+    let mut remap = HashMap::<u16, u16>::new();
+    let mut part = Mesh {
+        vertices: Vec::with_capacity(MAX_MESH_INDICES),
+        indices: Vec::with_capacity(MAX_MESH_INDICES),
+        texture: source.texture.clone(),
+    };
+    for triangle in source.indices.chunks_exact(3) {
+        if part.indices.len() + 3 > MAX_MESH_INDICES {
+            parts.push(part);
+            remap.clear();
+            part = Mesh {
+                vertices: Vec::with_capacity(MAX_MESH_INDICES),
+                indices: Vec::with_capacity(MAX_MESH_INDICES),
+                texture: source.texture.clone(),
+            };
+        }
+        for original in triangle {
+            let local = *remap.entry(*original).or_insert_with(|| {
+                let index = part.vertices.len() as u16;
+                part.vertices.push(source.vertices[*original as usize]);
+                index
+            });
+            part.indices.push(local);
+        }
+    }
+    if !part.indices.is_empty() {
+        parts.push(part);
+    }
+    parts
 }
 fn land(min_r: f32, max_r: f32) -> Mesh {
     let mut m = Mesh {
@@ -179,8 +216,8 @@ fn forest() -> Vec<Mesh> {
     meshes
 }
 pub(super) struct Valley {
-    ground: Mesh,
-    outer: Mesh,
+    ground: Vec<Mesh>,
+    outer: Vec<Mesh>,
     forest: Vec<Mesh>,
     material: Option<Material>,
     _grass: Texture2D,
@@ -245,7 +282,7 @@ impl Valley {
             m.set_texture("Grass", grass.clone());
             m.set_texture("Rock", rock.clone());
         }
-        let mut forest = forest();
+        let mut forest_meshes = forest();
         // A real sheet of water lies below the keep in the valley basin.
         let mut lake = Mesh {
             vertices: Vec::with_capacity(4),
@@ -267,13 +304,14 @@ impl Valley {
             ));
         }
         lake.indices.extend_from_slice(&[0, 2, 1, 0, 3, 2]);
-        forest.push(lake);
+        forest_meshes.push(lake);
+        let forest = forest_meshes.into_iter().flat_map(split_mesh).collect();
         Self {
             material: mat.ok(),
             _grass: grass,
             _rock: rock,
-            ground: land(0., 144.),
-            outer: land(23.5, 144.),
+            ground: split_mesh(land(0., 144.)),
+            outer: split_mesh(land(23.5, 144.)),
             forest,
         }
     }
@@ -282,12 +320,16 @@ impl Valley {
         m.set_uniform("CamPos", camera.position);
         gl_use_material(m);
         if inner_landscape {
-            draw_mesh(&self.ground);
+            for mesh in &self.ground {
+                draw_mesh(mesh);
+            }
         } else {
-            draw_mesh(&self.outer);
+            for mesh in &self.outer {
+                draw_mesh(mesh);
+            }
         }
-        for tree in &self.forest {
-            draw_mesh(tree);
+        for mesh in &self.forest {
+            draw_mesh(mesh);
         }
         gl_use_default_material();
     }
@@ -312,5 +354,14 @@ mod tests {
         let mesh = land(0., 144.);
         assert!(mesh.vertices.len() > 20_000);
         assert!(mesh.indices.len() > 100_000);
+        let parts = split_mesh(mesh);
+        assert!(parts
+            .iter()
+            .all(|m| m.vertices.len() < 10_000 && m.indices.len() < 5_000));
+        let trees: Vec<_> = forest().into_iter().flat_map(split_mesh).collect();
+        assert!(!trees.is_empty());
+        assert!(trees
+            .iter()
+            .all(|m| m.vertices.len() < 10_000 && m.indices.len() < 5_000));
     }
 }

@@ -97,6 +97,7 @@ fn manual_movement_overrides_run_until_both_keys_are_up(){
 fn input(mut state:NonSendMut<Client>){
  let s=&mut *state;
  s.dt=if s.smoke{1./60.}else{get_frame_time().clamp(0.0001,0.1)};s.ui.resize();
+ if s.in_build{s.sandbox.tick(s.dt);}
  if s.motion_review{playtest::motion_review(s);return}
  if s.playtest{playtest::drive(s);return}
  if s.dragging && (!matches!(s.panel,Panel::Help|Panel::Pause)||is_key_pressed(K::Escape)) {
