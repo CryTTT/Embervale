@@ -13,7 +13,7 @@ uniform sampler2D Paving;
 uniform vec3 CamPos;
 uniform float HazeOn;
 uniform float Time;
-uniform sampler2D SunDepth;
+// @sunlight
 uniform sampler2D Cast;
 uniform float Deck;
 float silhouette(vec3 p) {
@@ -25,20 +25,6 @@ float silhouette(vec3 p) {
     return (a+b)*.25;
 }
 uniform float FireRadius;
-float sunlight(vec3 p){
- vec2 st=(p.xz+p.y*vec2(1.18,.84))/64.+.5;
- if(any(lessThan(st,vec2(0.)))||any(greaterThan(st,vec2(1.))))return 1.;
- float z=(p.y+.105)/12.75;
- vec2 texel=st*2048.-.5;
- vec2 f=fract(texel);
- vec2 q=(floor(texel)+.5)/2048.;
- vec2 dx=vec2(1./2048.,0.);
- float a=step(texture2D(SunDepth,q).r,z);
- float b=step(texture2D(SunDepth,q+dx).r,z);
- float c=step(texture2D(SunDepth,q+dx.yx).r,z);
- float d=step(texture2D(SunDepth,q+dx+dx.yx).r,z);
- return mix(mix(a,b,f.x),mix(c,d,f.x),f.y);
-}
 void main(){
  vec3 p=v_world;
  vec3 eye=normalize(CamPos-p);

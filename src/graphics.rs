@@ -230,6 +230,7 @@ pub struct Graphics{
  valley:valley::Valley,
  toon:toon::Toon,
  shadows:shadow::Moving,
+ sun:shadow::Sun,
  floor:Mesh,
  anims:HashMap<u32,AnimState>,
  last_time:f32,
@@ -275,14 +276,12 @@ impl Graphics{
  }
  let bench_on=std::env::var_os("EMBER_BENCH").is_some();
  let mut s=Self{
+ sun:shadow::Sun::default(),
  #[cfg(skinned)]
  actors:motion::Actors::new(),
  parts,batches:vec![blank()],active_batches:1,static_world:vec![],sky,valley,toon,shadows:shadow::Moving::new(),floor,anims:HashMap::new(),last_time:0.,building:true,bench_on,bench_ring:[0.;60],bench_len:0};
  s.terrain();s.flush_static();
- let sun=shadow::bake(&s.static_world);
- #[cfg(skinned)]
- s.actors.sun(sun.clone());
- s.toon.sun(sun);
+ s.illuminate(None);
  s.building=false;s.begin_batches();s
  }
  fn begin_batches(&mut self){
@@ -524,6 +523,7 @@ impl Graphics{
  self.anims.retain(|id,_|w.get(*id).is_some());
  #[cfg(skinned)]
  self.actors.retain(w);
+ self.illuminate(building.map(|_|me.build_decks.as_slice()));
  let deck=me.floor_height();
  self.shadows.begin(deck);
  self.begin_batches();
@@ -542,7 +542,7 @@ impl Graphics{
  self.toon.silhouettes(self.shadows.texture(),deck);
  self.sky.draw(&cam,time);
  set_camera(&cam);
- self.valley.draw(&cam,building.is_some(),time);
+ self.valley.draw(&cam,building.is_some(),time,deck);
  self.toon.begin(cam.position,time,true);
  if building.is_none(){draw_mesh(&self.floor);}
  let cam_dir=(cam.target-cam.position).normalize_or_zero();

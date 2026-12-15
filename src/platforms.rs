@@ -5,7 +5,7 @@ use crate::game::{PLAYER_HALF_WIDTH, PLAYER_HEIGHT};
 use macroquad::prelude::*;
 const EPS: f32 = 0.00008;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Deck {
     pub min: Vec3,
     pub max: Vec3,

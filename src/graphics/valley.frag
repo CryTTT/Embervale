@@ -8,6 +8,11 @@ varying highp vec3 world;
 varying highp vec4 surface;
 uniform sampler2D Grass;
 uniform sampler2D Rock;
+// @sunlight
+uniform sampler2D Cast;
+uniform sampler2D Relief;
+uniform vec3 HillMap;
+uniform float Deck;
 uniform vec3 CamPos;
 uniform float Clock;
 uniform float Courtyard;
@@ -47,6 +52,20 @@ void main(){
         vec2 bump=vec2(texture2D(Grass,rot+du).g,texture2D(Grass,rot+du.yx).g)-blades.gg;
         n=normalize(n-vec3(bump.x,0.,bump.y)*1.85*(1.-cliffs));
         float sun=max(0.,dot(n,l));
+        if(dot(world.xz,world.xz)>400.){
+            float daylight=visibility(Relief,HillMap,world,.52);
+            sun*=.18+.82*daylight;
+            albedo*=.85+.15*daylight;
+        }
+        if(Courtyard<.5 && max(abs(world.x),abs(world.z))<32.){
+            sun*=sunlight(world);
+            vec2 st=(world.xz+(world.y-Deck)*vec2(1.18,.84))/54.+.5;
+            if(abs(world.y-Deck)<.16 && all(lessThan(abs(st-.5),vec2(.5)))){
+                float shade=texture2D(Cast,st).r;
+                sun*=1.-shade;
+                albedo*=1.-.22*shade;
+            }
+        }
         lit=albedo*(vec3(.39,.48,.59)+vec3(1.13,.94,.70)*sun);
         lit+=vec3(.13,.14,.14)*pow(max(0.,dot(n,normalize(v+l))),17.)*patch;
     }

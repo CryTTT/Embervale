@@ -234,7 +234,7 @@ pub(super) struct Valley {
     outer: Vec<Mesh>,
     forest: Vec<Mesh>,
     material: Option<Material>,
-    _surfaces: [Texture2D; 2],
+    _surfaces: [Texture2D; 3],
 }
 impl Valley {
     pub(super) fn new() -> Self {
@@ -258,7 +258,7 @@ impl Valley {
                     surface = normal;
                     gl_Position = Projection * vec4(world, 1.);
                 }"#,
-                fragment: include_str!("valley.frag"),
+                fragment: &super::shadow::fragment(include_str!("valley.frag")),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -266,10 +266,19 @@ impl Valley {
                     depth_test: macroquad::miniquad::Comparison::LessOrEqual,
                     ..Default::default()
                 },
-                textures: vec!["Grass".into(), "Rock".into()],
+                textures: vec![
+                    "Grass".into(),
+                    "Rock".into(),
+                    "SunDepth".into(),
+                    "Cast".into(),
+                    "Relief".into(),
+                ],
                 uniforms: vec![
                     UniformDesc::new("CamPos", UniformType::Float3),
                     UniformDesc::new("Clock", UniformType::Float1),
+                    UniformDesc::new("SunMap", UniformType::Float3),
+                    UniformDesc::new("Deck", UniformType::Float1),
+                    UniformDesc::new("HillMap", UniformType::Float3),
                     UniformDesc::new("Courtyard", UniformType::Float1),
                 ],
                 ..Default::default()
@@ -292,6 +301,12 @@ impl Valley {
             m.set_texture("Rock", rock.clone());
         }
         let mut forest_meshes = forest();
+        let outer = land(32., 144.);
+        let relief = shadow::HILLS.bake(std::iter::once(&outer).chain(forest_meshes.iter()));
+        if let Some(m) = &material {
+            m.set_texture("Relief", relief.clone());
+            m.set_uniform("HillMap", shadow::HILLS.uniform());
+        }
         // A real sheet of water lies below the keep in the valley basin.
         let mut lake = Mesh {
             vertices: Vec::with_capacity(4),
@@ -318,16 +333,24 @@ impl Valley {
         let forest = forest_meshes.into_iter().flat_map(split_mesh).collect();
         Self {
             ground: split_mesh(land(0., 32.)),
-            outer: split_mesh(land(32., 144.)),
+            outer: split_mesh(outer),
             forest,
             material,
-            _surfaces: [grass, rock],
+            _surfaces: [grass, rock, relief],
         }
     }
-    pub(super) fn draw(&self, camera: &Camera3D, inner_landscape: bool, time: f32) {
+    pub(super) fn sun(&self, map: Texture2D, spec: Vec3, cast: Texture2D) {
+        if let Some(m) = &self.material {
+            m.set_texture("SunDepth", map);
+            m.set_uniform("SunMap", spec);
+            m.set_texture("Cast", cast);
+        }
+    }
+    pub(super) fn draw(&self, camera: &Camera3D, inner_landscape: bool, time: f32, deck: f32) {
         if let Some(m) = &self.material {
             m.set_uniform("CamPos", camera.position);
             m.set_uniform("Clock", time);
+            m.set_uniform("Deck", deck);
             m.set_uniform(
                 "Courtyard",
                 if inner_landscape { 0f32 } else { KEEP_RADIUS },

@@ -3,7 +3,6 @@ use macroquad::prelude::*;
 
 pub(super) struct Toon {
     mat: Option<Material>,
-    shadow: Option<Texture2D>,
     // Material only retains raw GPU identifiers.
     _surfaces: [Texture2D; 3],
 }
@@ -36,7 +35,7 @@ impl Toon {
                     uv = texcoord;
                     gl_Position = Projection * world;
                 }"#,
-                fragment: include_str!("toon.frag"),
+                fragment: &super::shadow::fragment(include_str!("toon.frag")),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -60,6 +59,7 @@ impl Toon {
                     UniformDesc::new("Time", UniformType::Float1),
                     UniformDesc::new("FireRadius", UniformType::Float1),
                     UniformDesc::new("Deck", UniformType::Float1),
+                    UniformDesc::new("SunMap", UniformType::Float3),
                     UniformDesc::new("CamPos", UniformType::Float3),
                     UniformDesc::new("HazeOn", UniformType::Float1),
                 ],
@@ -83,16 +83,15 @@ impl Toon {
         }
         Self {
             mat: mat.ok(),
-            shadow: None,
             _surfaces: [stone, oak, normals],
         }
     }
 
-    pub(super) fn sun(&mut self, texture: Texture2D) {
+    pub(super) fn sun(&self, texture: Texture2D, spec: Vec3) {
         if let Some(m) = &self.mat {
-            m.set_texture("SunDepth", texture.clone());
+            m.set_texture("SunDepth", texture);
+            m.set_uniform("SunMap", spec);
         }
-        self.shadow = Some(texture);
     }
 
     pub(super) fn silhouettes(&self, mask: Texture2D, deck: f32) {

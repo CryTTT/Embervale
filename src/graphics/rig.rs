@@ -192,7 +192,7 @@ impl Actors {
  varying vec2 uv;
  void main(){P=position; N=normal.xyz;uv=texcoord;gl_Position=Projection*Model*vec4(P,1.0);}
  "#,
-                fragment: include_str!("skin.frag"),
+                fragment: &super::shadow::fragment(include_str!("skin.frag")),
             },
             MaterialParams {
                 pipeline_params: PipelineParams {
@@ -203,6 +203,7 @@ impl Actors {
                 textures: vec!["SunDepth".into()],
                 uniforms: vec![
                     UniformDesc::new("Eye", UniformType::Float3),
+                    UniformDesc::new("SunMap", UniformType::Float3),
                     UniformDesc::new("FireRadius", UniformType::Float1),
                     UniformDesc::new("Hit", UniformType::Float1),
                     UniformDesc::new("Metal", UniformType::Float1),
@@ -221,8 +222,9 @@ impl Actors {
         }
     }
 
-    pub(super) fn sun(&self, map: Texture2D) {
+    pub(super) fn sun(&self, map: Texture2D, spec:Vec3) {
         self.shader.set_texture("SunDepth", map);
+        self.shader.set_uniform("SunMap", spec);
         self.shader.set_uniform("FireRadius", KEEP_RADIUS - 1.24);
     }
 
