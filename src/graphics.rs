@@ -597,10 +597,13 @@ impl Graphics{
          if p.id!=me.id||view!=0{self.contact(hit,cam.position);}
      }
  }
- for b in &w.arrows{if b.owner==me.id||b.target==me.id{
- let d=b.v.normalize_or_zero();self.rod(b.pos,b.pos-d*0.66,0.022,TAN);self.ball(b.pos,Vec3::splat(0.052),SILVER);
- self.ball(b.pos-d*0.62,Vec3::splat(0.055),SNOW)
- }}
+ for b in &w.arrows {
+     let local_embedded_first_person=b.embedded.is_some()&&b.target==me.id&&view==0;
+     if (b.owner==me.id||b.target==me.id)&&!local_embedded_first_person {
+         let d=b.v.normalize_or_zero();self.rod(b.pos,b.pos-d*0.66,0.022,TAN);self.ball(b.pos,Vec3::splat(0.052),SILVER);
+         self.ball(b.pos-d*0.62,Vec3::splat(0.055),SNOW)
+     }
+ }
  if view==0{
  // Draw the world at the selected FOV. A separate projection for the hands
  // keeps them the same on screen through a sprint or a change to wide FOV.
