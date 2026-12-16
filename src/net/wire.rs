@@ -3,7 +3,7 @@
 use super::*;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-pub const VERSION: &[u8; 4] = b"EV03";
+pub const VERSION: &[u8; 4] = b"EV04";
 pub const DENIED: u32 = 0;
 pub const WRONG: u32 = u32::MAX;
 pub const FULL: u32 = u32::MAX - 1;

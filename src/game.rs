@@ -75,7 +75,6 @@ pub struct Hero{
  #[serde(default)] pub respawns:u32,
  #[serde(default)] pub float:Option<(Vec3,Vec3)>,
  #[serde(skip)] cast:bool,
- #[serde(skip)] rod_delay:f32,
  #[serde(skip)] strike:Option<Input>,
  #[serde(default)] pub impact_time:f32,
  #[serde(default)] pub impact_ground:bool,
@@ -87,7 +86,7 @@ pub struct Hero{
 impl Hero{
  pub fn new(id:u32,name:String,skin:usize)->Self{
  let a=id as f32*2.4;
- Self{id,name,skin:skin%3,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),windup:0.,brain:None,jump_pending:false,buffer_jump:0.,trail_best:0,build_mode:false,build_decks:Vec::new(),airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,rod_delay:0.,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
+ Self{id,name,skin:skin%3,pos:forward(a)*3.8,vel:Vec3::ZERO,kb:Vec3::ZERO,yaw:a+std::f32::consts::PI,pitch:-0.06,hp:100,gait:0.,attack:0.,flash:0.,charge:0.,blocking:false,running:false,spent:false,low:0.,slot:0,gear:[0;9],input:Input{yaw:a+std::f32::consts::PI,..Default::default()},drop:None,crit:false,enemy:0,mode:0,elapsed:0.,queue:false,invite:0,invite_t:0.,imode:0,result:0,bot:false,level:Difficulty::default(),windup:0.,brain:None,jump_pending:false,buffer_jump:0.,trail_best:0,build_mode:false,build_decks:Vec::new(),airborne_motion:false,takeoff:0.,fall_step:0.,sprint_delay:0.,rematch:false,last_damage:0,recovery:RECOVERY_INTERVAL,waiting:false,course:None,checkpoint:0,respawns:0,float:None,cast:false,strike:None,impact_time:0.,impact_ground:false,combo:0,combo_time:0.,contact:None,score:Score::default()}
  }
  pub fn reset(&mut self){*self=Self::new(self.id,self.name.clone(),self.skin)}
  fn limit_build_radius(&mut self) {
@@ -297,25 +296,32 @@ impl Hero{
 
 }
 #[derive(Serialize,Deserialize,Clone,Debug)]
-pub struct Bolt{pub pos:Vec3,pub v:Vec3,pub owner:u32,pub target:u32,pub dmg:i32}
+pub struct Bolt{
+ pub pos:Vec3,pub v:Vec3,pub owner:u32,pub target:u32,pub dmg:i32,
+ // Local body offset, local direction and expiry for arrows embedded in a player.
+ #[serde(default)] pub embedded:Option<(Vec3,Vec3,f32)>,
+}
 #[derive(Serialize,Deserialize,Clone,Default,Debug)]
 pub struct World{#[serde(default)] pub launch:Launch,pub p:Vec<Hero>,pub arrows:Vec<Bolt>,pub chat:Vec<String>,pub time:f32}
 #[derive(Serialize,Deserialize,Clone,Debug)]
 pub enum Cmd{Join(String,usize),Controls(Input),Talk(String),Queue(usize),Cancel,Duel(u32,usize),Accept,Decline,Leave,Bot(usize),Practice(usize,Difficulty),Rematch,Course,Checkpoint}
 fn projectile_contact(start:Vec3,end:Vec3,height:f32)->bool {
+    projectile_contact_time(start,end,height).is_some()
+}
+fn projectile_contact_time(start:Vec3,end:Vec3,height:f32)->Option<f32> {
     let d=end-start;
     let (mut lo,mut hi)=(0.0_f32,1.0_f32);
     if d.y.abs()<1e-6 {
-        if !(0.0..=height).contains(&start.y){return false}
+        if !(0.0..=height).contains(&start.y){return None}
     }else{
         let a=-start.y/d.y;
         let b=(height-start.y)/d.y;
         lo=lo.max(a.min(b));
         hi=hi.min(a.max(b));
-        if lo>hi{return false}
+        if lo>hi{return None}
     }
     let t=(-start.xz().dot(d.xz())/d.xz().length_squared().max(1e-10)).clamp(lo,hi);
-    (start+d*t).xz().length_squared()<=0.46*0.46
+    ((start+d*t).xz().length_squared()<=0.46*0.46).then_some(t)
 }
 impl World{
  pub fn get(&self,id:u32)->Option<&Hero>{self.p.iter().find(|p|p.id==id)}
@@ -455,14 +461,12 @@ impl World{
  let dir=forward(c.yaw);
  if let Some((at,slot,w,when))=p.drop{if self.time>when&&p.pos.distance(at)<1.25{p.gear[slot]=w;p.drop=None}}
  if c.drop&&p.drop.is_none()&&p.weapon()>0{let mut at=p.pos+dir*1.8;at.y=0.;at=at.clamp(Vec3::splat(-ARENA_LIMIT+0.1),Vec3::splat(ARENA_LIMIT-0.1));p.drop=Some((at,p.slot,p.weapon(),self.time+0.65));p.gear[p.slot]=0;}
- p.rod_delay=(p.rod_delay-dt).max(0.);
  if p.weapon()!=3 {p.float=None}
  else if p.cast {
      if p.float.is_some(){p.float=None}
-     else if p.rod_delay<=0.{
+     else {
          let aim=look(c.yaw,c.pitch);
          p.float=Some((p.eye()+aim*0.32,aim*18.+Vec3::Y*1.25));
-         p.rod_delay=0.65;
          p.attack=0.22;
      }
  }
@@ -475,7 +479,7 @@ impl World{
  else if p.charge>0.{
  let power=p.charge*(p.charge+2.)/3.;if power>=0.1{
  p.score.arrows=p.score.arrows.saturating_add(1);
- let aim=look(c.yaw,c.pitch);self.arrows.push(Bolt{pos:p.eye()+aim*0.37,v:aim*power*ARROW_SPEED,owner:p.id,target:enemy,dmg:(BOW_DAMAGE*power).ceil() as i32});}
+ let aim=look(c.yaw,c.pitch);self.arrows.push(Bolt{pos:p.eye()+aim*0.37,v:aim*power*ARROW_SPEED,owner:p.id,target:enemy,dmg:(BOW_DAMAGE*power).ceil() as i32,embedded:None});}
  p.charge=0.
  }
  p.walk(dt);
@@ -539,7 +543,18 @@ impl World{
      }
  }
  let ps=&self.p;
+ let now=self.time;
  self.arrows.retain_mut(|b|{
+ if let Some((offset,direction,expires))=b.embedded {
+     if now>=expires{return false}
+     if let Some(p)=ps.iter().find(|p|p.id==b.target){
+         let rotation=Quat::from_rotation_y(-p.yaw);
+         b.pos=p.pos+rotation*offset;
+         b.v=rotation*direction;
+         return true
+     }
+     return false
+ }
  let old=b.pos;
  b.pos+=b.v*dt;
  b.v*=0.99f32.powf(dt/COMBAT_TICK);
@@ -548,10 +563,17 @@ impl World{
  // Test the entire travelled segment in target-relative space. A fast
  // projectile can cross a moving player's shoulder between fixed steps.
 
- if projectile_contact(old-starts[j],b.pos-p.pos,PLAYER_HEIGHT+0.07){
- let dir=b.v.xz().normalize_or_zero().extend(0.).xzy();
- let point=p.pos-dir*PLAYER_HALF_WIDTH+Vec3::Y*b.pos.y.clamp(0.06,PLAYER_HEIGHT);
- hits.push(Knock{target:p.id,heading:dir,damage:b.dmg,sprint:None,kind:Kind::Arrow,at:point});return false}
+ if let Some(t)=projectile_contact_time(old-starts[j],b.pos-p.pos,PLAYER_HEIGHT+0.07){
+ let direction=b.v.normalize_or_zero();
+ let heading=b.v.xz().normalize_or_zero().extend(0.).xzy();
+ let point=old.lerp(b.pos,t);
+ let target_at=starts[j].lerp(p.pos,t);
+ let embedded=point-direction*0.05;
+ let to_local=Quat::from_rotation_y(p.yaw);
+ b.pos=embedded;
+ b.v=direction;
+ b.embedded=Some((to_local*(embedded-target_at),to_local*direction,now+10.));
+ hits.push(Knock{target:p.id,heading,damage:b.dmg,sprint:None,kind:Kind::Arrow,at:point});return true}
  }else{return false}
  b.pos.y>0.&&b.pos.y<40.&&b.pos.xz().abs().max_element()<ARENA_LIMIT+0.7
  });

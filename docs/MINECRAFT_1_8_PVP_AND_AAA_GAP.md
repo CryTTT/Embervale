@@ -18,8 +18,10 @@ The most useful source is `EntityPlayer.attackTargetEntityWithCurrentItem`: it a
 | Critical hits | A qualifying falling hit gets 1.5× base damage. The 1.8.9 player attack method evaluates critical and sprint knockback independently. | Falling state produces a 1.5× integer damage increase; sprint and critical can coexist. | Close match. Keep the 1.8.9 rule; do not copy 1.9+ sprint/critical priority. Environmental exclusions still need coverage if water, ladders, potions, or mounts enter a mode. |
 | Sprint hit | Adds the sprint knockback level, including +0.5 horizontal and +0.1 vertical motion in vanilla tick units; attacker horizontal motion is multiplied by 0.6 and sprint is cancelled. | The Classic profile includes these impulses and attacker drag; hit resolution cancels sprint and has a one-tick re-arm delay. | Classic is now the default for new settings and dedicated servers. “Low lift” remains an explicit non-vanilla alternative. Recheck sprint re-arming and jump-sprint movement against 1.8.9 packet/tick behavior. |
 | Sword block | Right-click sword blocking exists in 1.8 and reduces incoming damage; shields do not exist in this version. | Sword guard is implemented; no shield item is part of the duel kit. | Close at the broad mechanic level; verify directional and airborne knockback reduction separately. |
-| Fishing rod | Bobber contacts do not deal normal weapon damage but can interrupt and create a small push. | Rod contact is non-damaging and interrupts once. | Similar shape; tune its impulse and timing from a same-version comparison rather than assuming a modern rod. |
-| Bow | Draw time changes launch velocity; a fully drawn arrow is materially faster and can critically hit. | Draw-to-velocity curve is nonlinear, with swept collision and custom damage. | Partial match; arrow damage, spread, gravity, and impact speed still need measurement. |
+| Fishing rod input | Each use either retracts the active hook or spawns one; `ItemFishingRod` has no separate item cooldown. | A 0.65-second rod-only gate delayed recasting after a reel. | Removed the extra gate. Repeated clicks can alternate cast/retract immediately. |
+| Fishing rod contact | Bobber contacts do not deal normal weapon damage but can interrupt and create a small push. | Rod contact is non-damaging and interrupts once. | Similar shape; tune its impulse from a same-version comparison rather than assuming a modern rod. |
+| Arrow hit visual | A successful hit increments the victim's embedded-arrow count, then removes the projectile entity. | The bolt was discarded on contact and its hit position was approximated. | Keep the arrow at the swept impact point in victim-local coordinates for 10 seconds, so it follows the victim's movement and facing. |
+| Bow flight | Draw time changes launch velocity; a fully drawn arrow is materially faster and can critically hit. | Draw-to-velocity curve is nonlinear, with swept collision and custom damage. | Partial match; arrow damage, spread, gravity, and impact speed still need measurement. |
 | Health and recovery | Standard player health is 20 HP; natural healing depends on food/saturation. | Duel health is 100 points, with periodic recovery, to lengthen matches. | Intentional minigame balance override, not 1.8 parity. Keep it clearly separate from reach, damage immunity, sprinting, and knockback tuning. |
 | Attack/jump sounds | Player jump method is silent. Air swings are not given a large dedicated whoosh by the 1.8.9 attack path; clear contact sounds carry the hit. | User supplied a jump cue and sword swing cue; the prior sound build was not the executable currently running. | Jump cue is no longer emitted. Swing gain is now 0.02 of the event mix (the previous source value was 0.05); use the newly built executable to hear the update. |
 
@@ -29,6 +31,7 @@ The most useful source is `EntityPlayer.attackTargetEntityWithCurrentItem`: it a
 2. Changed the default launch profile to `Classic 1.8` for new settings and `--server` runs. Existing saved settings are preserved; use the “Classic 1.8” selector if a profile still says “Low lift.”
 3. Made the sword miss/swing sound barely audible and removed the player jump sound event, following the local 1.8.9 jump path.
 4. Kept the classic sprint vertical impulse and sprint-critical coexistence because both are present in the 1.8.9 source path. Removing those to make hits flatter would be less faithful.
+5. Removed the rod-only recast delay, retained the arrow at its swept player impact point, and made that arrow follow the victim's body transform. The network protocol version is bumped for the added arrow state.
 
 ## Next PvP work, in order
 
@@ -52,6 +55,8 @@ The following is a visual and animation roadmap, not a request to copy Minecraft
 ## Sources
 
 - [MCP 1.8.9 `EntityPlayer.java`](https://github.com/Marcelektro/MavenMCP-1.8.9/blob/master/src/main/java/net/minecraft/entity/player/EntityPlayer.java) — attack, critical, sprint knockback, and player jump methods.
+- [MCP 1.8.9 `ItemFishingRod.java`](https://mc-packet-reference.netlify.app/1.8.9/source/net/minecraft/item/itemfishingrod/) — immediate hook spawn/retraction branches, without an item-level cooldown.
+- [MCP 1.8.9 `EntityArrow.java`](https://mc-packet-reference.netlify.app/1.8.9/source/net/minecraft/entity/projectile/entityarrow/) — increments the victim's embedded-arrow count on a successful entity hit.
 - [MCP 1.8.9 `EntityLivingBase.java`](https://github.com/Marcelektro/MavenMCP-1.8.9/blob/master/src/main/java/net/minecraft/entity/EntityLivingBase.java) — base jump motion and damage resistance.
 - [MCP 1.8.9 `PlayerControllerMP.java`](https://github.com/Marcelektro/MavenMCP-1.8.9/blob/master/src/main/java/net/minecraft/client/multiplayer/PlayerControllerMP.java) — client attack dispatch.
 - [Minecraft: 1.8 PvP damage breakdown](https://rocco.dev/blog/minecraft-pvp-damage/) — 1.8 damage, critical, arrow, and 10-tick immunity details.

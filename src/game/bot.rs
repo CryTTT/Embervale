@@ -349,7 +349,6 @@ impl Brain {
             && !bow_threat
             && !seen.blocking
             && seen.hurt <= 0.08
-            && me.rod_delay <= 0.
         {
             self.rod_until = t + (dist / 20.).min(0.32);
             self.next_rod = t + (if pro { 1.9 } else { 3.25 }) + self.rand() * 1.04;
