@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 const EFFECTS: usize = 18;
 const RATE: u32 = 44100;
 const VARIANTS: usize = 4;
-const SWORD_SWING_GAIN: f32 = 0.02;
+const SWORD_SWING_GAIN: f32 = 0.004;
 const SOURCES: [&[u8]; EFFECTS] = [
     include_bytes!("../assets/audio/ui_click.wav"),
     include_bytes!("../assets/audio/sword_swing.wav"),

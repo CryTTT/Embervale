@@ -23,13 +23,13 @@ The most useful source is `EntityPlayer.attackTargetEntityWithCurrentItem`: it a
 | Arrow hit visual | A successful hit increments the victim's embedded-arrow count, then removes the projectile entity. | The bolt was discarded on contact and its hit position was approximated. | Keep the arrow at the swept impact point in victim-local coordinates for 10 seconds, so it follows the victim's movement and facing. |
 | Bow flight | Draw time changes launch velocity; a fully drawn arrow is materially faster and can critically hit. | Draw-to-velocity curve is nonlinear, with swept collision and custom damage. | Partial match; arrow damage, spread, gravity, and impact speed still need measurement. |
 | Health and recovery | Standard player health is 20 HP; natural healing depends on food/saturation. | Duel health is 100 points, with periodic recovery, to lengthen matches. | Intentional minigame balance override, not 1.8 parity. Keep it clearly separate from reach, damage immunity, sprinting, and knockback tuning. |
-| Attack/jump sounds | Player jump method is silent. Air swings are not given a large dedicated whoosh by the 1.8.9 attack path; clear contact sounds carry the hit. | User supplied a jump cue and sword swing cue; the prior sound build was not the executable currently running. | Jump cue is no longer emitted. Swing gain is now 0.02 of the event mix (the previous source value was 0.05); use the newly built executable to hear the update. |
+| Attack/jump sounds | Player jump method is silent. Air swings are not given a large dedicated whoosh by the 1.8.9 attack path; clear contact sounds carry the hit. | User supplied a jump cue and sword swing cue; the prior sound build was not the executable currently running. | Jump cue is not emitted. Swing gain is now 0.004 of the event mix (80% lower than the previous 0.02 setting); contact effects remain separate. |
 
 ## Changes made from this comparison
 
 1. Removed the extra 0.1 expansion from melee target selection and kept vanilla's 3-block eye-ray limit. This directly addresses the oversized-feeling reach.
 2. Changed the default launch profile to `Classic 1.8` for new settings and `--server` runs. Existing saved settings are preserved; use the “Classic 1.8” selector if a profile still says “Low lift.”
-3. Made the sword miss/swing sound barely audible and removed the player jump sound event, following the local 1.8.9 jump path.
+3. Made the sword miss/swing sound very faint at 0.004 gain and removed the player jump sound event, following the local 1.8.9 jump path.
 4. Kept the classic sprint vertical impulse and sprint-critical coexistence because both are present in the 1.8.9 source path. Removing those to make hits flatter would be less faithful.
 5. Removed the rod-only recast delay, retained the arrow at its swept player impact point, and made that arrow follow the victim's body transform. The network protocol version is bumped for the added arrow state.
 
