@@ -56,6 +56,7 @@ fn parse(data:&str)->Shape{
  for v in &mut points{v.1=v.1.normalize_or_zero()}
  Shape{points,faces}
 }
+#[cfg(not(skinned))]
 const BALL:usize=0;
 const CAP:usize=1;
 #[cfg(not(skinned))]
@@ -72,6 +73,10 @@ const EAR:usize=11;
 const QUIVER:usize=12;
 const ORB_LOD:usize=15;
 const ORB_TINY:usize=16;
+const ARROW_SHAFT:usize=21;
+const ARROW_HEAD:usize=22;
+const ARROW_FLETCHING:usize=23;
+const ARROW_NOCK:usize=24;
 const GOLD:u32=0xffbf38;const SILVER:u32=0xc5ddfc;const INK:u32=0x201a37;const TAN:u32=0x975536;const SNOW:u32=0xfff1c7;
 const I:Quat=Quat::IDENTITY;
 const Y:Vec3=Vec3::Y;
@@ -282,7 +287,7 @@ fn quad(m:&mut Mesh,p:[Vec3;4],uv:[Vec2;4],c:Color){
 impl Graphics{
  pub fn new(ground:Texture2D)->Self{
  macro_rules! part{($n:literal)=>{parse(include_str!(concat!("../models/",$n,".obj")))}}
- let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny"),part!("foliage"),part!("baluster"),part!("arch"),part!("ivy")];
+ let parts=vec![part!("orb"),part!("cap"),part!("ring"),part!("tower"),part!("roof"),part!("hat"),part!("pine"),part!("blade"),part!("column"),part!("gem"),part!("pauldron"),part!("ear"),part!("quiver"),part!("rock"),part!("lantern"),part!("orb_lod"),part!("orb_tiny"),part!("foliage"),part!("baluster"),part!("arch"),part!("ivy"),part!("arrow_shaft"),part!("arrow_head"),part!("arrow_fletching"),part!("arrow_nock")];
  let sky=sky::Sky::new();
  let valley=valley::Valley::new();
  let toon=toon::Toon::new(&ground);
@@ -420,9 +425,18 @@ impl Graphics{
    m.indices.extend_from_slice(&[center,center+1+i,center+1+next]);
   }
  }
+ #[cfg(not(skinned))]
  fn ball(&mut self,o:Vec3,sz:Vec3,c:u32){self.add(BALL,o,sz,I,c)}
  fn ball_lod(&mut self,o:Vec3,sz:Vec3,c:u32){self.add(ORB_LOD,o,sz,I,c)}
  fn ball_tiny(&mut self,o:Vec3,sz:Vec3,c:u32){self.add(ORB_TINY,o,sz,I,c)}
+ fn arrow_model(&mut self,tip:Vec3,direction:Vec3){
+  let d=direction.normalize_or_zero();if d.length_squared()<0.5{return}
+  let rotation=Quat::from_rotation_arc(Y,d);
+  self.add(ARROW_SHAFT,tip-d*0.38,vec3(0.014,0.52,0.014),rotation,0x795433);
+  self.add(ARROW_HEAD,tip-d*0.07,vec3(0.052,0.14,0.052),rotation,0xc7d1d4);
+  self.add(ARROW_FLETCHING,tip-d*0.55,vec3(0.09,0.20,0.09),rotation,0x8b3430);
+  self.add(ARROW_NOCK,tip-d*0.645,vec3(0.035,0.032,0.035),rotation,0x35271f);
+ }
  pub(crate) fn rod(&mut self,a:Vec3,b:Vec3,r:f32,c:u32){
  let d=b-a;if d.length()<0.0001{return}
  self.add(CAP,(a+b)*0.5,vec3(r,d.length(),r),Quat::from_rotation_arc(Y,d.normalize()),c)
@@ -600,8 +614,7 @@ impl Graphics{
  for b in &w.arrows {
      let local_embedded_first_person=b.embedded.is_some()&&b.target==me.id&&view==0;
      if (b.owner==me.id||b.target==me.id)&&!local_embedded_first_person {
-         let d=b.v.normalize_or_zero();self.rod(b.pos,b.pos-d*0.66,0.022,TAN);self.ball(b.pos,Vec3::splat(0.052),SILVER);
-         self.ball(b.pos-d*0.62,Vec3::splat(0.055),SNOW)
+         self.arrow_model(b.pos,b.v)
      }
  }
  if view==0{
